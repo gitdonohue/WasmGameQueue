@@ -1,0 +1,17 @@
+[package]
+name = "wasi-deterministic-stub"
+version = "0.1.0"
+edition = "2024"
+description = "Zero-import deterministic WASI 0.2.6 stub component for composing WASI-libc guest languages (e.g., C# NativeAOT-LLVM) into WasmGameQueue's zero-ambient-authority sandbox"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "0.63.0", default-features = false, features = ["macros", "realloc", "std"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = "debuginfo"
+panic = "abort"

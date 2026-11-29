@@ -1,0 +1,14 @@
+[package]
+name = "wasm-game-queue-runtime"
+version = "0.1.0"
+edition = "2024"
+description = "Native Rust deterministic WasmGameQueue host runtime, Next-Event Horizon Sequencer, ArtifactCatalog loader, and Wasmtime Component Model sandbox"
+
+[dependencies]
+wasm-game-queue-protocol = { path = "../protocol" }
+wasmtime = { version = "51.0.0", default-features = false, features = ["runtime", "cranelift", "component-model", "std", "wat"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+wat = "1"

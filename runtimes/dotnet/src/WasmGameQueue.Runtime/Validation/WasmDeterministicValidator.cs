@@ -33,7 +33,7 @@ public static class WasmDeterministicValidator
 
         if (version.SequenceEqual(CoreVersion))
         {
-            return ValidateCoreModuleSections(wasmBytes[8..], out failure);
+            return ValidateCoreModuleSections(wasmBytes[8..], checkImports: true, out failure);
         }
 
         failure = new LifecycleFailure(
@@ -65,9 +65,13 @@ public static class WasmDeterministicValidator
 
             switch (sectionId)
             {
-                case 1: // Embedded Core Module section
-                    if (!TryValidate(sectionPayload, out failure))
+                case 1: // Embedded Core Module section (internal core imports are wired only within the component; host imports are gated at root section 10)
+                    if (sectionPayload.Length < 8 ||
+                        !sectionPayload[..4].SequenceEqual(WasmMagic) ||
+                        !sectionPayload[4..8].SequenceEqual(CoreVersion) ||
+                        !ValidateCoreModuleSections(sectionPayload[8..], checkImports: false, out failure))
                     {
+                        failure ??= new LifecycleFailure("MalformedWasmBinary", "Invalid embedded core WebAssembly module.");
                         return false;
                     }
                     break;
@@ -98,7 +102,10 @@ public static class WasmDeterministicValidator
         return true;
     }
 
-    private static bool ValidateCoreModuleSections(ReadOnlySpan<byte> body, out LifecycleFailure? failure)
+    private static bool ValidateCoreModuleSections(
+        ReadOnlySpan<byte> body,
+        bool checkImports,
+        out LifecycleFailure? failure)
     {
         int offset = 0;
         while (offset < body.Length)
@@ -117,7 +124,7 @@ public static class WasmDeterministicValidator
 
             switch (sectionId)
             {
-                case 2: // Import section
+                case 2 when checkImports: // Import section (standalone core modules only)
                     if (!ValidateCoreImports(section, out failure))
                     {
                         return false;
