@@ -40,6 +40,16 @@ public sealed class MainWindow : Window
     private readonly Button[] _tabButtons = new Button[4];
     private readonly ScrollViewer _tabContentScroller = new();
 
+    // Live in-place bindings for the active tab (avoid recreating controls on 1 Hz ticks)
+    private sealed record GrowingPlotBinding(PlotView Plot, ProgressBar Progress, TextBlock RemainingText);
+    private readonly List<GrowingPlotBinding> _growingPlotBindings = [];
+    private readonly List<Button> _plantHereButtons = [];
+    private ComboBox? _seedCombo;
+    private bool _pendingRebuildAfterDropDownClose;
+    private TextBlock? _marketCountdownText;
+    private TextBlock? _queueTelemetryText;
+    private int _lastRenderedReadyCount = -1;
+
     public MainWindow()
     {
         Title = "TermFarm — WasmGameQueue (.NET 10 + Windows App SDK + Rust WASM Component)";
@@ -52,8 +62,7 @@ public sealed class MainWindow : Window
             "TermFarm",
             "termfarm-session.wgqi");
 
-        byte[] wasmBytes = File.ReadAllBytes(TermFarmSessionController.ResolveDefaultWasmPath());
-        _session = new TermFarmSessionController(wasmBytes);
+        _session = TermFarmSessionController.CreateDefault();
 
         if (File.Exists(_saveFilePath))
         {
@@ -62,9 +71,14 @@ public sealed class MainWindow : Window
                 _session.LoadPortableReplayArchive(File.ReadAllBytes(_saveFilePath));
                 ShowNotification("Session Restored", $"Replayed saved command queue ({_session.RecordedCommands.Count} commands).", InfoBarSeverity.Success);
             }
-            catch
+            catch (Exception ex)
             {
-                _session.StartNewSession((ulong)Random.Shared.NextInt64(1, long.MaxValue));
+                _session.StartNewSession(seed: 20261129UL);
+                SaveArchiveQuietly();
+                ShowNotification(
+                    "Started Fresh Farm Session",
+                    $"Could not replay prior save ({ex.Message}); initialized fresh session with {_session.CurrentFarm.Coins} coins and {_session.CurrentFarm.TotalPlots} plots.",
+                    InfoBarSeverity.Warning);
             }
         }
         else
@@ -163,10 +177,12 @@ public sealed class MainWindow : Window
             _pauseResumeButton.Content = _liveClockRunning ? "⏸ Pause 1x" : "▶ Resume 1x";
         };
         timeWarpPanel.Children.Add(_pauseResumeButton);
-        timeWarpPanel.Children.Add(CreateWarpButton("+1m", 60));
-        timeWarpPanel.Children.Add(CreateWarpButton("+5m", 300));
-        timeWarpPanel.Children.Add(CreateWarpButton("+20m", 1200));
-        timeWarpPanel.Children.Add(CreateWarpButton("+4h (Rotate)", 4 * 3600));
+        timeWarpPanel.Children.Add(CreateWarpButton("+1m", () => 60));
+        timeWarpPanel.Children.Add(CreateWarpButton("+5m", () => 300));
+        timeWarpPanel.Children.Add(CreateWarpButton("+20m", () => 1200));
+        timeWarpPanel.Children.Add(CreateWarpButton(
+            "+Rotation",
+            () => Math.Max(1UL, _session.CurrentFarm.MarketRotationTicks)));
 
         Grid.SetColumn(timeWarpPanel, 1);
         topRow.Children.Add(timeWarpPanel);
@@ -189,11 +205,12 @@ public sealed class MainWindow : Window
         return card;
     }
 
-    private Button CreateWarpButton(string label, ulong seconds)
+    private Button CreateWarpButton(string label, Func<ulong> getSeconds)
     {
         var btn = new Button { Content = $"⏩ {label}" };
         btn.Click += (_, _) =>
         {
+            ulong seconds = getSeconds();
             (var receipt, IReadOnlyList<string> notes) = _session.FastForward(seconds);
             string msg = notes.Count > 0
                 ? $"{string.Join("  •  ", notes)} ({receipt.ScheduledSteps.Count} WASM event step(s) for {seconds:N0} ticks)"
@@ -245,6 +262,21 @@ public sealed class MainWindow : Window
 
     private void RefreshAll()
     {
+        _pendingRebuildAfterDropDownClose = false;
+        FarmView farm = _session.CurrentFarm;
+        UpdateHudHeader();
+
+        if (_selectedSeedId is null || !farm.Seeds.Any(s => s.Id == _selectedSeedId))
+        {
+            _selectedSeedId = farm.Seeds.FirstOrDefault()?.Id;
+        }
+
+        RefreshTabButtons();
+        RebuildActiveTabContent();
+    }
+
+    private void UpdateHudHeader()
+    {
         FarmView farm = _session.CurrentFarm;
         ulong now = _session.DisplayTick;
 
@@ -265,15 +297,41 @@ public sealed class MainWindow : Window
         {
             _nextHorizonValueText.Text = "Quiescent (0 WASM calls)";
         }
+    }
 
-        if (_selectedSeedId is null || !farm.Seeds.Any(s => s.Id == _selectedSeedId))
+    private void RefreshLiveClockInPlace()
+    {
+        FarmView farm = _session.CurrentFarm;
+        ulong now = _session.DisplayTick;
+
+        UpdateHudHeader();
+
+        foreach (GrowingPlotBinding binding in _growingPlotBindings)
         {
-            _selectedSeedId = farm.Seeds.FirstOrDefault()?.Id;
+            double pct = binding.Plot.ProgressPercentAt(now);
+            ulong rem = binding.Plot.RemainingTicksAt(now);
+            binding.Progress.Value = pct;
+            binding.RemainingText.Text = $"⏳ {FarmView.FormatDuration(rem)} remaining ({pct:F0}%)";
         }
 
-        RefreshTabButtons();
-        RebuildActiveTabContent();
+        if (_marketCountdownText is not null)
+        {
+            ulong rotRem = farm.MarketRotationRemainingAt(now);
+            _marketCountdownText.Text = $"🏪 Rotating Seed Market  •  Rotates in {FarmView.FormatDuration(rotRem)}";
+        }
+
+        if (_queueTelemetryText is not null)
+        {
+            _queueTelemetryText.Text = FormatQueueTelemetry();
+        }
     }
+
+    private string FormatQueueTelemetry() =>
+        $"Queue Length: {_session.RecordedCommands.Count} commands   •   " +
+        $"Elapsed Ticks: {_session.DisplayTick:N0}   •   " +
+        $"WASM Autonomous Event Jumps: {_session.TotalAutonomousEventSteps}   •   " +
+        $"Logic SHA-256: {_session.LogicDigest.ToHex()[..16]}…   •   " +
+        $"Transcript SHA-256: {_session.RollingTranscriptDigest.ToHex()[..16]}…";
 
     private void RefreshTabButtons()
     {
@@ -291,6 +349,13 @@ public sealed class MainWindow : Window
 
     private void RebuildActiveTabContent()
     {
+        _growingPlotBindings.Clear();
+        _plantHereButtons.Clear();
+        _seedCombo = null;
+        _marketCountdownText = null;
+        _queueTelemetryText = null;
+        _lastRenderedReadyCount = _session.CurrentFarm.Plots.Count(p => p.IsReadyAt(_session.DisplayTick));
+
         _tabContentScroller.Content = _selectedTabIndex switch
         {
             0 => BuildFarmTab(),
@@ -335,8 +400,21 @@ public sealed class MainWindow : Window
             if (seedCombo.SelectedItem is ComboBoxItem cbi && cbi.Tag is string id)
             {
                 _selectedSeedId = id;
+                foreach (Button plantHereBtn in _plantHereButtons)
+                {
+                    plantHereBtn.Content = $"Plant {id} here";
+                }
             }
         };
+        seedCombo.DropDownClosed += (_, _) =>
+        {
+            if (_pendingRebuildAfterDropDownClose)
+            {
+                _pendingRebuildAfterDropDownClose = false;
+                RefreshAll();
+            }
+        };
+        _seedCombo = seedCombo;
         actionRow.Children.Add(seedCombo);
 
         var plantFirstBtn = new Button
@@ -447,7 +525,14 @@ public sealed class MainWindow : Window
             {
                 var plantHereBtn = new Button { Content = $"Plant {seedId} here" };
                 uint idx = plot.Index;
-                plantHereBtn.Click += (_, _) => ExecuteUserAction(_session.PlantSeed(seedId, idx));
+                plantHereBtn.Click += (_, _) =>
+                {
+                    if (_selectedSeedId is string currentSeed)
+                    {
+                        ExecuteUserAction(_session.PlantSeed(currentSeed, idx));
+                    }
+                };
+                _plantHereButtons.Add(plantHereBtn);
                 stack.Children.Add(plantHereBtn);
             }
             else
@@ -493,12 +578,14 @@ public sealed class MainWindow : Window
             else
             {
                 ulong rem = plot.RemainingTicksAt(now);
-                stack.Children.Add(new TextBlock
+                var remainingText = new TextBlock
                 {
                     Text = $"⏳ {FarmView.FormatDuration(rem)} remaining ({plot.ProgressPercentAt(now):F0}%)",
                     FontSize = 13,
                     Foreground = BrushFromHex(0x9C, 0xC6, 0xE8),
-                });
+                };
+                _growingPlotBindings.Add(new GrowingPlotBinding(plot, progress, remainingText));
+                stack.Children.Add(remainingText);
             }
         }
 
@@ -525,7 +612,7 @@ public sealed class MainWindow : Window
         });
         stack.Children.Add(new TextBlock
         {
-            Text = $"Purchase Plot #{farm.TotalPlots + 1} for {farm.NextPlotPrice} coins (1.5x scaling).",
+            Text = $"Purchase Plot #{farm.TotalPlots + 1} for {farm.NextPlotPrice} coins ({farm.PlotPriceGrowth:0.##}x scaling).",
             TextWrapping = TextWrapping.Wrap,
             FontSize = 13,
             Foreground = BrushFromHex(0xA6, 0xBD, 0xAD),
@@ -534,7 +621,7 @@ public sealed class MainWindow : Window
         var buyBtn = new Button
         {
             Content = $"Buy Plot ({farm.NextPlotPrice} coins)",
-            IsEnabled = farm.Coins >= farm.NextPlotPrice,
+            IsEnabled = farm.CanBuyPlot,
         };
         buyBtn.Click += (_, _) => ExecuteUserAction(_session.BuyPlot());
         stack.Children.Add(buyBtn);
@@ -616,7 +703,7 @@ public sealed class MainWindow : Window
         cropsHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         cropsHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        uint totalBarnValue = (uint)farm.Crops.Sum(c => c.TotalSellValue);
+        uint totalBarnValue = farm.TotalBarnValue;
         cropsHeader.Children.Add(new TextBlock
         {
             Text = $"🧺 Harvested Crops Barn ({farm.TotalCrops} total  •  Market Value: {totalBarnValue} coins)",
@@ -697,20 +784,21 @@ public sealed class MainWindow : Window
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        int overallTrendPct = (int)Math.Round(farm.MarketTrend * 100.0);
+        int overallTrendPct = farm.MarketTrendPercent;
         string trendSign = overallTrendPct >= 0 ? $"+{overallTrendPct}%" : $"{overallTrendPct}%";
         ulong rotRem = farm.MarketRotationRemainingAt(now);
 
         var infoStack = new StackPanel { Spacing = 4 };
-        infoStack.Children.Add(new TextBlock
+        _marketCountdownText = new TextBlock
         {
             Text = $"🏪 Rotating Seed Market  •  Rotates in {FarmView.FormatDuration(rotRem)}",
             FontSize = 18,
             FontWeight = FontWeights.Bold,
-        });
+        };
+        infoStack.Children.Add(_marketCountdownText);
         infoStack.Children.Add(new TextBlock
         {
-            Text = $"Market Price Trend: {trendSign}  •  Catalog Size: {farm.CropCatalogSize} crops (rotates autonomously every 4h via step-next-event)",
+            Text = $"Market Price Trend: {trendSign}  •  Catalog Size: {farm.CropCatalogSize} crops (rotates autonomously every {FarmView.FormatDuration(farm.MarketRotationTicks)} via step-next-event)",
             FontSize = 13,
             Foreground = BrushFromHex(0xC2, 0xA9, 0xD1),
         });
@@ -719,7 +807,7 @@ public sealed class MainWindow : Window
         var rotateBtn = new Button
         {
             Content = $"🔄 Rotate Market Now ({farm.ManualRotateCost} coins) (R)",
-            IsEnabled = farm.Coins >= farm.ManualRotateCost,
+            IsEnabled = farm.CanRotateMarket,
         };
         rotateBtn.Click += (_, _) => ExecuteUserAction(_session.RotateMarketNow());
         Grid.SetColumn(rotateBtn, 1);
@@ -766,9 +854,9 @@ public sealed class MainWindow : Window
                 Foreground = BrushFromHex(0x82, 0xDB, 0x9E),
             });
 
-            string modLabel = item.TrendPercentRounded >= 0
-                ? $"📈 +{item.TrendPercentRounded}% price modifier"
-                : $"📉 {item.TrendPercentRounded}% price modifier";
+            string modLabel = item.TrendPercent >= 0
+                ? $"📈 +{item.TrendPercent}% price modifier"
+                : $"📉 {item.TrendPercent}% price modifier";
             stack.Children.Add(new TextBlock
             {
                 Text = $"⏱ Grow Time: {FarmView.FormatDuration(item.GrowTimeTicks)}   •   {modLabel}",
@@ -820,17 +908,14 @@ public sealed class MainWindow : Window
             FontWeight = FontWeights.Bold,
         });
 
-        ctrlStack.Children.Add(new TextBlock
+        _queueTelemetryText = new TextBlock
         {
-            Text = $"Queue Length: {_session.RecordedCommands.Count} commands   •   " +
-                   $"Elapsed Ticks: {_session.DisplayTick:N0}   •   " +
-                   $"WASM Autonomous Event Jumps: {_session.TotalAutonomousEventSteps}   •   " +
-                   $"Logic SHA-256: {_session.LogicDigest.ToHex()[..16]}…   •   " +
-                   $"Transcript SHA-256: {_session.RollingTranscriptDigest.ToHex()[..16]}…",
+            Text = FormatQueueTelemetry(),
             TextWrapping = TextWrapping.Wrap,
             FontSize = 13,
             Foreground = BrushFromHex(0xA8, 0xC0, 0xD6),
-        });
+        };
+        ctrlStack.Children.Add(_queueTelemetryText);
 
         var actionsBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
 
@@ -850,15 +935,20 @@ public sealed class MainWindow : Window
         };
         actionsBar.Children.Add(validateBtn);
 
-        var liveOpsBtn = new Button
+        foreach (StaticDataPackArtifact overlay in _session.Catalog.LiveOpsOverlays)
         {
-            Content = _session.HarvestFestivalActive
-                ? "🎃 Harvest Festival Overlay Active"
-                : "🎃 Apply Live-Ops 'Harvest Festival' Static Data Overlay",
-            IsEnabled = !_session.HarvestFestivalActive,
-        };
-        liveOpsBtn.Click += (_, _) => ExecuteUserAction(_session.ApplyHarvestFestivalOverlay());
-        actionsBar.Children.Add(liveOpsBtn);
+            bool active = _session.IsOverlayActive(overlay.Id);
+            string overlayId = overlay.Id;
+            var liveOpsBtn = new Button
+            {
+                Content = active
+                    ? $"{overlay.Icon} {overlay.Title} Overlay Active"
+                    : $"{overlay.Icon} Apply Live-Ops '{overlay.Title}' Overlay",
+                IsEnabled = !active,
+            };
+            liveOpsBtn.Click += (_, _) => ExecuteUserAction(_session.ApplyLiveOpsOverlay(overlayId));
+            actionsBar.Children.Add(liveOpsBtn);
+        }
 
         var snapBtn = new Button { Content = "📸 Create WGQS Snapshot" };
         snapBtn.Click += (_, _) =>
@@ -875,7 +965,7 @@ public sealed class MainWindow : Window
         {
             _session.StartNewSession((ulong)Random.Shared.NextInt64(1, long.MaxValue));
             SaveArchiveQuietly();
-            ShowNotification("New Farm Initialized", "Bootstrapped fresh WasmGameQueue session with 150 coins and 3 plots.", InfoBarSeverity.Informational);
+            ShowNotification("New Farm Initialized", $"Bootstrapped fresh WasmGameQueue session with {_session.CurrentFarm.Coins} coins and {_session.CurrentFarm.TotalPlots} plots.", InfoBarSeverity.Informational);
             RefreshAll();
         };
         actionsBar.Children.Add(newGameBtn);
@@ -935,13 +1025,31 @@ public sealed class MainWindow : Window
         }
 
         IReadOnlyList<string> notes = _session.TickRealTime(1);
+        int readyNow = _session.CurrentFarm.Plots.Count(p => p.IsReadyAt(_session.DisplayTick));
+        bool structuralChange = notes.Count > 0 || readyNow != _lastRenderedReadyCount;
+
         if (notes.Count > 0)
         {
             ShowNotification("Autonomous Farm Event", string.Join("  •  ", notes), InfoBarSeverity.Informational);
             SaveArchiveQuietly();
         }
 
-        RefreshAll();
+        if (structuralChange)
+        {
+            if (_seedCombo?.IsDropDownOpen == true)
+            {
+                _pendingRebuildAfterDropDownClose = true;
+                RefreshLiveClockInPlace();
+            }
+            else
+            {
+                RefreshAll();
+            }
+        }
+        else
+        {
+            RefreshLiveClockInPlace();
+        }
     }
 
     private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)

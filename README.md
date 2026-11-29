@@ -14,7 +14,7 @@ The primary use case is **authoritative server-side validation of offline play s
 
 - **[System Architecture (`docs/architecture.md`)](docs/architecture.md)** — Full architectural specification covering topology, host/guest component blocks, next-event horizon fast-forwarding, the flat `structured-value` arena, lifecycle & GaaS live-ops protocols, offline validation security, and cross-runtime determinism rules.
 - **[Host/Guest WIT Contract (`wit/game-queue.wit`)](wit/game-queue.wit)** — WebAssembly Component Model interface (`wasm-game-queue:core@0.1.0`) defining the zero-import `game-component` world, mandatory `event-schedule` returns, and Canonical ABI types.
-- **[TermFarm Example Game (`examples/termfarm/`)](examples/termfarm/README.md)** — Full idle farming game based on [`indium114/termfarm`](https://github.com/indium114/termfarm): Rust WASM Component guest logic + in-band static data packs + `.NET 10` Windows App SDK (WinUI 3) desktop UI with time-warp and one-click server replay validation.
+- **[TermFarm Example Game (`examples/termfarm/`)](examples/termfarm/README.md)** — Full idle farming game based on [`indium114/termfarm`](https://github.com/indium114/termfarm): Rust game logic & canonical static data packs (`examples/termfarm/gamelogic/`) + cross-platform [`Termina`](https://github.com/Aaronontheweb/termina) TUI CLI + `.NET 10` Windows App SDK (WinUI 3) desktop UI with time-warp and one-click server replay validation.
 
 ---
 

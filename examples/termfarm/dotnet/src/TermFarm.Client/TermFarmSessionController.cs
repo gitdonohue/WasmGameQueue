@@ -7,87 +7,69 @@ using WasmGameQueue.Runtime.Wasmtime;
 namespace TermFarm.Client;
 
 /// <summary>
-/// High-level game session controller connecting a UI front-end to <see cref="QueueSequencer"/>
-/// and the compiled Rust <c>termfarm_logic.wasm</c> WebAssembly Component.
+/// Thin game-data-free session controller connecting any .NET front-end (WinUI 3 desktop or Termina CLI)
+/// to <see cref="QueueSequencer"/> and the Rust-built <see cref="TermFarmCatalog"/> artifacts.
 /// </summary>
 public sealed class TermFarmSessionController : IDisposable
 {
-    private readonly ReadOnlyMemory<byte> _logicWasmBytes;
     private readonly WasmtimeComponentSandboxFactory _sandboxFactory = new();
     private readonly List<CommandEnvelope> _recordedCommands = [];
     private readonly List<ResponseEnvelope> _recordedResponses = [];
     private readonly List<QueueActivityEntry> _activityLog = [];
+    private readonly HashSet<string> _activeOverlayIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<Sha256Digest, BundledArtifact> _importedArtifacts = [];
 
     private ContentAddressedArtifactStore _artifactStore;
     private QueueSequencer _sequencer;
-    private Sha256Digest _logicDigest;
-    private Sha256Digest _baseCropsDigest;
-    private Sha256Digest _economyDigest;
-    private Sha256Digest _harvestFestivalOverlayDigest;
 
+    public TermFarmCatalog Catalog { get; }
     public FarmView CurrentFarm { get; private set; } = FarmView.Empty;
     public ulong DisplayTick { get; private set; }
     public int TotalAutonomousEventSteps { get; private set; }
-    public bool HarvestFestivalActive { get; private set; }
     public Sha256Digest? LastSnapshotDigest { get; private set; }
+    public SequencerState SequencerState => _sequencer.State;
 
     public IReadOnlyList<CommandEnvelope> RecordedCommands => _recordedCommands;
     public IReadOnlyList<ResponseEnvelope> RecordedResponses => _recordedResponses;
     public IReadOnlyList<QueueActivityEntry> ActivityLog => _activityLog;
+    public IReadOnlySet<string> ActiveOverlayIds => _activeOverlayIds;
 
-    public Sha256Digest LogicDigest => _logicDigest;
+    public Sha256Digest LogicDigest => Catalog.LogicDigest;
     public ulong? NextEventTick => _sequencer.NextEventTick;
     public Sha256Digest RollingTranscriptDigest => _sequencer.RollingTranscriptDigest;
     public ComponentDescriptor? ComponentInfo => _sequencer.ActiveComponentDescriptor;
 
-    public TermFarmSessionController(ReadOnlyMemory<byte> logicWasmBytes)
+    public TermFarmSessionController(TermFarmCatalog catalog)
     {
-        _logicWasmBytes = logicWasmBytes;
-        _artifactStore = CreateInitializedStore(out _logicDigest, out _baseCropsDigest, out _economyDigest, out _harvestFestivalOverlayDigest);
+        Catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
+        _artifactStore = Catalog.CreateTrustedArtifactStore();
         _sequencer = new QueueSequencer(
             _artifactStore,
             _sandboxFactory,
             new QueueSequencerOptions { EmitStateHashEveryCommand = true });
     }
 
-    public static string ResolveDefaultWasmPath()
-    {
-        string alongsideExe = Path.Combine(AppContext.BaseDirectory, "termfarm_logic.wasm");
-        if (File.Exists(alongsideExe))
-        {
-            return alongsideExe;
-        }
+    public static TermFarmSessionController CreateDefault() =>
+        new(TermFarmCatalog.LoadDefault());
 
-        string? dir = AppContext.BaseDirectory;
-        while (dir is not null)
-        {
-            string candidate = Path.Combine(dir, "examples", "termfarm", "artifacts", "termfarm_logic.wasm");
-            if (File.Exists(candidate))
-            {
-                return candidate;
-            }
-            dir = Directory.GetParent(dir)?.FullName;
-        }
-
-        throw new FileNotFoundException("Could not locate termfarm_logic.wasm.");
-    }
+    public bool IsOverlayActive(string overlayId) => _activeOverlayIds.Contains(overlayId);
 
     public void StartNewSession(ulong seed, string sessionId = "termfarm-offline-01")
     {
         ResetSequencer();
 
         Dispatch(0, new InitSessionCommand(sessionId, seed, ExecutionProfile.Default, StructuredValue.Empty));
-        Dispatch(0, new LoadLogicCommand(_logicDigest));
-        Dispatch(0, new LoadStaticDataCommand(
-            TermFarmStaticData.EconomyNamespace,
-            new SemVer(1, 0, 0),
-            _economyDigest,
-            DataLoadMode.ReplaceAll));
-        Dispatch(0, new LoadStaticDataCommand(
-            TermFarmStaticData.CropsNamespace,
-            new SemVer(1, 0, 0),
-            _baseCropsDigest,
-            DataLoadMode.ReplaceAll));
+        Dispatch(0, new LoadLogicCommand(Catalog.LogicDigest));
+
+        foreach (StaticDataPackArtifact pack in Catalog.BootstrapPacks)
+        {
+            Dispatch(0, new LoadStaticDataCommand(
+                pack.Namespace,
+                pack.SchemaVersion,
+                pack.Digest,
+                pack.Mode));
+        }
+
         Dispatch(0, new DomainQueueCommand("farmer", "farm.inspect", StructuredValue.Empty));
     }
 
@@ -102,9 +84,8 @@ public sealed class TermFarmSessionController : IDisposable
         if (_sequencer.NextEventTick is ulong dueTick && DisplayTick >= dueTick)
         {
             ResponseEnvelope advanceResp = Dispatch(DisplayTick, new AdvanceClockCommand());
-            // Refresh FarmView snapshot after autonomous events (crop matured / market rotated)
             Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.inspect", StructuredValue.Empty));
-            return FormatAutonomousEvents(advanceResp.ScheduledSteps);
+            return ExtractEventMessages(advanceResp.ScheduledSteps);
         }
 
         return [];
@@ -118,7 +99,7 @@ public sealed class TermFarmSessionController : IDisposable
         DisplayTick += deltaTicks;
         ResponseEnvelope advanceResp = Dispatch(DisplayTick, new AdvanceClockCommand());
         Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.inspect", StructuredValue.Empty));
-        return (advanceResp, FormatAutonomousEvents(advanceResp.ScheduledSteps));
+        return (advanceResp, ExtractEventMessages(advanceResp.ScheduledSteps));
     }
 
     public (bool Success, string Message) BuySeed(string seedId, uint amount = 1)
@@ -128,7 +109,7 @@ public sealed class TermFarmSessionController : IDisposable
             ("seed_id", StructuredValueBuilder.Str(seedId))).Build();
 
         ResponseEnvelope resp = Dispatch(DisplayTick, new DomainQueueCommand("farmer", "market.buy", payload));
-        return SummarizeDomainOutcome(resp, $"Bought {amount}x {seedId} seeds.");
+        return SummarizeDomainOutcome(resp);
     }
 
     public (bool Success, string Message) PlantSeed(string seedId, uint? plotIndex = null)
@@ -141,7 +122,7 @@ public sealed class TermFarmSessionController : IDisposable
                 ("seed_id", StructuredValueBuilder.Str(seedId))).Build();
 
         ResponseEnvelope resp = Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.plant", payload));
-        return SummarizeDomainOutcome(resp, $"Planted {seedId}.");
+        return SummarizeDomainOutcome(resp);
     }
 
     public (bool Success, string Message) Harvest(uint? plotIndex = null)
@@ -151,23 +132,7 @@ public sealed class TermFarmSessionController : IDisposable
             : StructuredValue.Empty;
 
         ResponseEnvelope resp = Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.harvest", payload));
-        if (resp.Status == OutcomeStatus.Applied && resp.Payload is DomainAppliedPayload applied)
-        {
-            var parts = new List<string>();
-            foreach (DomainEvent ev in applied.Events)
-            {
-                if (ev.EventKind == "crop.harvested")
-                {
-                    uint amt = FarmViewDecoder.GetU32(ev.Payload, 0, "amount");
-                    string icon = FarmViewDecoder.GetStr(ev.Payload, 0, "icon") ?? "🌾";
-                    string cid = FarmViewDecoder.GetStr(ev.Payload, 0, "crop_id") ?? "";
-                    parts.Add($"+{amt} {icon} {cid}");
-                }
-            }
-            return (true, $"Harvested {string.Join(", ", parts)}!");
-        }
-
-        return SummarizeDomainOutcome(resp, "Harvested mature crops.");
+        return SummarizeDomainOutcome(resp);
     }
 
     public (bool Success, string Message) SellCrops(string? cropId = null, uint amount = 0)
@@ -179,57 +144,48 @@ public sealed class TermFarmSessionController : IDisposable
             : StructuredValue.Empty;
 
         ResponseEnvelope resp = Dispatch(DisplayTick, new DomainQueueCommand("farmer", "inventory.sell", payload));
-        if (resp.Status == OutcomeStatus.Applied && resp.Payload is DomainAppliedPayload applied)
-        {
-            uint totalCoins = 0;
-            uint totalItems = 0;
-            foreach (DomainEvent ev in applied.Events)
-            {
-                if (ev.EventKind == "crop.sold")
-                {
-                    totalCoins += FarmViewDecoder.GetU32(ev.Payload, 0, "total_coins");
-                    totalItems += FarmViewDecoder.GetU32(ev.Payload, 0, "amount");
-                }
-            }
-            return (true, $"Sold {totalItems} crop(s) for {totalCoins} coins!");
-        }
-
-        return SummarizeDomainOutcome(resp, "Sold crops.");
+        return SummarizeDomainOutcome(resp);
     }
 
     public (bool Success, string Message) BuyPlot()
     {
         ResponseEnvelope resp = Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.buy-plot", StructuredValue.Empty));
-        return SummarizeDomainOutcome(resp, $"Purchased plot #{CurrentFarm.TotalPlots}!");
+        return SummarizeDomainOutcome(resp);
     }
 
     public (bool Success, string Message) RotateMarketNow()
     {
         ResponseEnvelope resp = Dispatch(DisplayTick, new DomainQueueCommand("farmer", "market.rotate", StructuredValue.Empty));
-        return SummarizeDomainOutcome(resp, "Market rotated with fresh seeds and modifiers!");
+        return SummarizeDomainOutcome(resp);
     }
 
     /// <summary>
-    /// Applies an in-band GaaS <c>LoadStaticData</c> overlay adding <c>pumpkin</c> and festival crop prices.
+    /// Applies a catalog-published live-ops <c>LoadStaticData</c> overlay pack in-band.
     /// </summary>
-    public (bool Success, string Message) ApplyHarvestFestivalOverlay()
+    public (bool Success, string Message) ApplyLiveOpsOverlay(string overlayId)
     {
+        StaticDataPackArtifact? overlay = Catalog.FindOverlayById(overlayId);
+        if (overlay is null)
+        {
+            return (false, $"Unknown live-ops overlay '{overlayId}'.");
+        }
+
         ResponseEnvelope resp = Dispatch(
             DisplayTick,
             new LoadStaticDataCommand(
-                TermFarmStaticData.CropsNamespace,
-                new SemVer(1, 1, 0),
-                _harvestFestivalOverlayDigest,
-                DataLoadMode.Overlay));
+                overlay.Namespace,
+                overlay.SchemaVersion,
+                overlay.Digest,
+                overlay.Mode));
 
         if (resp.Status != OutcomeStatus.Applied)
         {
-            return (false, "Failed to apply Harvest Festival static data overlay.");
+            return (false, $"Failed to apply live-ops overlay '{overlay.Title}'.");
         }
 
-        HarvestFestivalActive = true;
+        _activeOverlayIds.Add(overlay.Id);
         Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.inspect", StructuredValue.Empty));
-        return (true, "Live-Ops Static Data Overlay applied: 🎃 Pumpkin added & berry/melon sell prices boosted!");
+        return (true, overlay.AppliedMessage);
     }
 
     public Sha256Digest CreateCheckpointSnapshot()
@@ -245,41 +201,73 @@ public sealed class TermFarmSessionController : IDisposable
     }
 
     /// <summary>
-    /// Encodes the session's command stream and static data artifacts into a portable <c>WGQI</c> binary archive.
+    /// Encodes the session's command stream and all required artifacts (both current catalog
+    /// and any historical artifacts imported from a replayed archive) into a portable <c>WGQI</c> binary archive.
     /// </summary>
     public byte[] ExportPortableReplayArchive()
     {
-        BundledArtifact[] artifacts =
-        [
-            new(BundledArtifactKind.WasmComponent, _logicDigest, _logicWasmBytes),
-            new(BundledArtifactKind.StaticDataValue, _economyDigest,
-                WireCodec.EncodeStructuredValuePayload(TermFarmStaticData.BuildDefaultEconomyPack())),
-            new(BundledArtifactKind.StaticDataValue, _baseCropsDigest,
-                WireCodec.EncodeStructuredValuePayload(TermFarmStaticData.BuildDefaultCropsPack())),
-            new(BundledArtifactKind.StaticDataValue, _harvestFestivalOverlayDigest,
-                WireCodec.EncodeStructuredValuePayload(TermFarmStaticData.BuildHarvestFestivalOverlayPack())),
-        ];
+        var byDigest = new Dictionary<Sha256Digest, BundledArtifact>();
+        foreach (BundledArtifact artifact in _importedArtifacts.Values)
+        {
+            byDigest[artifact.Digest] = artifact;
+        }
+        foreach (BundledArtifact artifact in Catalog.BuildBundledArtifacts())
+        {
+            byDigest[artifact.Digest] = artifact;
+        }
 
-        return WireCodec.EncodeCommandQueue(_recordedCommands, artifacts);
+        return WireCodec.EncodeCommandQueue(_recordedCommands, byDigest.Values.ToArray());
     }
 
     public void LoadPortableReplayArchive(ReadOnlySpan<byte> archiveBytes)
     {
         DecodedCommandQueue decoded = WireCodec.DecodeCommandQueue(archiveBytes);
         ResetSequencer();
+
+        foreach (BundledArtifact artifact in decoded.BundledArtifacts)
+        {
+            _importedArtifacts[artifact.Digest] = artifact;
+        }
         _artifactStore.ImportBundledArtifacts(decoded.BundledArtifacts, markTrusted: true);
 
         foreach (CommandEnvelope cmd in decoded.Commands)
         {
             DisplayTick = cmd.LogicalTick;
-            ExecuteAndRecord(cmd);
+            ResponseEnvelope resp = ExecuteAndRecord(cmd);
+            if (_sequencer.State == SequencerState.Faulted)
+            {
+                string detail = DescribeResponse(resp);
+                ResetSequencer();
+                throw new InvalidOperationException(
+                    $"Failed to replay saved command #{cmd.Sequence} ({DescribeCommand(cmd.Command)}): {detail}");
+            }
         }
 
-        // Refresh UI state if the last command wasn't already a DomainApplied command
-        if (_recordedResponses.Count > 0 && _recordedResponses[^1].Payload is not DomainAppliedPayload)
+        if (_sequencer.State != SequencerState.Active)
         {
-            Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.inspect", StructuredValue.Empty));
+            SequencerState badState = _sequencer.State;
+            ResetSequencer();
+            throw new InvalidOperationException(
+                $"Replayed archive did not reach Active sequencer state (state={badState}).");
         }
+
+        // If the archive was recorded with an older logic component, deterministically upgrade
+        // in-band to the current Rust catalog component via WasmGameQueue's UpgradeLogic protocol.
+        if (_sequencer.ActiveLogicDigest is Sha256Digest activeDigest && activeDigest != Catalog.LogicDigest)
+        {
+            ResponseEnvelope upgradeResp = Dispatch(
+                DisplayTick,
+                new UpgradeLogicCommand(Catalog.LogicDigest, StructuredValue.Empty));
+            if (upgradeResp.Status != OutcomeStatus.Applied)
+            {
+                string detail = DescribeResponse(upgradeResp);
+                ResetSequencer();
+                throw new InvalidOperationException($"Failed to migrate saved session to current game logic: {detail}");
+            }
+        }
+
+        // Always refresh the current FarmView from the active Rust component after replay/upgrade.
+        Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.inspect", StructuredValue.Empty));
     }
 
     /// <summary>
@@ -288,12 +276,16 @@ public sealed class TermFarmSessionController : IDisposable
     /// </summary>
     public ServerValidationReport ValidateSessionOnAuthoritativeServer()
     {
-        // Client uploads ONLY the command frames (zero inline WASM bytes!)
         byte[] clientUploadBytes = WireCodec.EncodeCommandQueue(_recordedCommands, bundledArtifacts: null);
         DecodedCommandQueue serverDecoded = WireCodec.DecodeCommandQueue(clientUploadBytes);
 
         // Server maintains its own trusted catalog independently of the client
-        ContentAddressedArtifactStore serverCatalog = CreateInitializedStore(out _, out _, out _, out _);
+        // (plus any historical artifacts that were imported from a migrated archive).
+        ContentAddressedArtifactStore serverCatalog = Catalog.CreateTrustedArtifactStore();
+        if (_importedArtifacts.Count > 0)
+        {
+            serverCatalog.ImportBundledArtifacts(_importedArtifacts.Values, markTrusted: true);
+        }
         using var serverSequencer = new QueueSequencer(
             serverCatalog,
             _sandboxFactory,
@@ -332,36 +324,20 @@ public sealed class TermFarmSessionController : IDisposable
             summary);
     }
 
-    private ContentAddressedArtifactStore CreateInitializedStore(
-        out Sha256Digest logicDigest,
-        out Sha256Digest baseCropsDigest,
-        out Sha256Digest economyDigest,
-        out Sha256Digest festivalDigest)
-    {
-        var store = new ContentAddressedArtifactStore(enforceTrustedCatalog: true);
-        logicDigest = store.RegisterLogicComponent(_logicWasmBytes, markTrusted: true);
-        baseCropsDigest = store.RegisterStaticData(TermFarmStaticData.BuildDefaultCropsPack(), markTrusted: true);
-        economyDigest = store.RegisterStaticData(TermFarmStaticData.BuildDefaultEconomyPack(), markTrusted: true);
-        festivalDigest = store.RegisterStaticData(TermFarmStaticData.BuildHarvestFestivalOverlayPack(), markTrusted: true);
-        return store;
-    }
-
     private void ResetSequencer()
     {
         _sequencer.Dispose();
         _recordedCommands.Clear();
         _recordedResponses.Clear();
         _activityLog.Clear();
+        _activeOverlayIds.Clear();
+        _importedArtifacts.Clear();
+        CurrentFarm = FarmView.Empty;
         TotalAutonomousEventSteps = 0;
         DisplayTick = 0;
-        HarvestFestivalActive = false;
         LastSnapshotDigest = null;
 
-        _artifactStore = CreateInitializedStore(
-            out _logicDigest,
-            out _baseCropsDigest,
-            out _economyDigest,
-            out _harvestFestivalOverlayDigest);
+        _artifactStore = Catalog.CreateTrustedArtifactStore();
         _sequencer = new QueueSequencer(
             _artifactStore,
             _sandboxFactory,
@@ -387,9 +363,10 @@ public sealed class TermFarmSessionController : IDisposable
             CurrentFarm = FarmViewDecoder.Decode(applied.Response);
         }
 
-        if (envelope.Command is LoadStaticDataCommand ld && ld.ContentDigest == _harvestFestivalOverlayDigest)
+        if (envelope.Command is LoadStaticDataCommand ld &&
+            Catalog.FindOverlayByDigest(ld.ContentDigest) is StaticDataPackArtifact overlay)
         {
-            HarvestFestivalActive = true;
+            _activeOverlayIds.Add(overlay.Id);
         }
 
         _activityLog.Add(new QueueActivityEntry(
@@ -404,11 +381,12 @@ public sealed class TermFarmSessionController : IDisposable
         return response;
     }
 
-    private static (bool Success, string Message) SummarizeDomainOutcome(ResponseEnvelope resp, string okFallback)
+    private (bool Success, string Message) SummarizeDomainOutcome(ResponseEnvelope resp)
     {
         if (resp.Status == OutcomeStatus.Applied)
         {
-            return (true, okFallback);
+            string msg = CurrentFarm.ActionMessage;
+            return (true, string.IsNullOrEmpty(msg) ? "Applied." : msg);
         }
         if (resp.Payload is DomainRejectedPayload rej)
         {
@@ -421,23 +399,17 @@ public sealed class TermFarmSessionController : IDisposable
         return (false, $"Execution fault: {resp.Status}");
     }
 
-    private static IReadOnlyList<string> FormatAutonomousEvents(IReadOnlyList<ScheduledEventStep> steps)
+    private static IReadOnlyList<string> ExtractEventMessages(IReadOnlyList<ScheduledEventStep> steps)
     {
         var messages = new List<string>();
         foreach (ScheduledEventStep step in steps)
         {
             foreach (DomainEvent ev in step.Events)
             {
-                if (ev.EventKind == "crop.matured")
+                string? msg = FarmViewDecoder.GetStr(ev.Payload, 0, "message");
+                if (!string.IsNullOrEmpty(msg))
                 {
-                    string icon = FarmViewDecoder.GetStr(ev.Payload, 0, "icon") ?? "🌾";
-                    string cid = FarmViewDecoder.GetStr(ev.Payload, 0, "crop_id") ?? "crop";
-                    uint plot = FarmViewDecoder.GetU32(ev.Payload, 0, "plot_index") + 1;
-                    messages.Add($"[Tick {step.Tick}s] {icon} {cid} on Plot #{plot} is ready to harvest!");
-                }
-                else if (ev.EventKind == "market.rotated")
-                {
-                    messages.Add($"[Tick {step.Tick}s] Market rotated with new seeds and prices!");
+                    messages.Add(msg);
                 }
             }
         }

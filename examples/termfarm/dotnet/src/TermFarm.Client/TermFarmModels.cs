@@ -12,6 +12,7 @@ public sealed record PlotView(
     ulong ReadyAtTick,
     ulong GrowTimeTicks)
 {
+    // Idle-frame display projections (zero WASM calls between scheduled events per Call-Trace Equivalence).
     public bool IsReadyAt(ulong displayTick) => !IsEmpty && (IsReady || displayTick >= ReadyAtTick);
 
     public ulong RemainingTicksAt(ulong displayTick)
@@ -39,10 +40,8 @@ public sealed record CropStackView(
     string Id,
     string Icon,
     uint Amount,
-    uint UnitSellPrice)
-{
-    public uint TotalSellValue => Amount * UnitSellPrice;
-}
+    uint UnitSellPrice,
+    uint TotalSellValue);
 
 public sealed record MarketListingView(
     string Id,
@@ -52,12 +51,10 @@ public sealed record MarketListingView(
     uint BuyPrice,
     uint SellPrice,
     ulong GrowTimeTicks,
-    double Modifier)
-{
-    public int ProfitPerSeed => (int)SellPrice - (int)BuyPrice;
-    public int TrendPercentRounded => (int)Math.Round((Modifier - 1.0) * 100.0);
-    public bool IsModified => BuyPrice != BaseBuyPrice;
-}
+    double Modifier,
+    int ProfitPerSeed,
+    int TrendPercent,
+    bool IsModified);
 
 public sealed record FarmView(
     ulong Tick,
@@ -67,18 +64,25 @@ public sealed record FarmView(
     uint GrowingCrops,
     uint TotalSeeds,
     uint TotalCrops,
+    uint TotalBarnValue,
     uint NextPlotPrice,
+    double PlotPriceGrowth,
+    bool CanBuyPlot,
     uint ManualRotateCost,
+    bool CanRotateMarket,
     uint CropCatalogSize,
     double MarketTrend,
+    int MarketTrendPercent,
+    ulong MarketRotationTicks,
     ulong NextMarketRotationTick,
+    string ActionMessage,
     IReadOnlyList<PlotView> Plots,
     IReadOnlyList<SeedStackView> Seeds,
     IReadOnlyList<CropStackView> Crops,
     IReadOnlyList<MarketListingView> MarketListings)
 {
     public static FarmView Empty { get; } = new(
-        0, 0, 0, 0, 0, 0, 0, 100, 350, 0, 0.0, 0, [], [], [], []);
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0, false, 0, false, 0, 0.0, 0, 0, 0, string.Empty, [], [], [], []);
 
     public ulong MarketRotationRemainingAt(ulong displayTick) =>
         NextMarketRotationTick > displayTick ? NextMarketRotationTick - displayTick : 0;
@@ -122,7 +126,8 @@ public sealed record ServerValidationReport(
     string Summary);
 
 /// <summary>
-/// Parses the structured <c>FarmView</c> arena returned by the Rust <c>termfarm-logic</c> WASM component.
+/// Decodes the canonical <c>FarmView</c> arena returned by the Rust <c>termfarm-logic</c> WASM component.
+/// All game math, derived values, and event summaries are computed in Rust.
 /// </summary>
 public static class FarmViewDecoder
 {
@@ -140,11 +145,18 @@ public static class FarmViewDecoder
         uint growing = GetU32(value, 0, "growing_crops");
         uint totalSeeds = GetU32(value, 0, "total_seeds");
         uint totalCrops = GetU32(value, 0, "total_crops");
+        uint totalBarnValue = GetU32(value, 0, "total_barn_value");
         uint nextPlotPrice = GetU32(value, 0, "next_plot_price");
+        double plotPriceGrowth = GetF64(value, 0, "plot_price_growth");
+        bool canBuyPlot = GetBool(value, 0, "can_buy_plot");
         uint manualRotateCost = GetU32(value, 0, "manual_rotate_cost");
+        bool canRotateMarket = GetBool(value, 0, "can_rotate_market");
         uint cropCatalogSize = GetU32(value, 0, "crop_catalog_size");
         double marketTrend = GetF64(value, 0, "market_trend");
+        int marketTrendPercent = GetS32(value, 0, "market_trend_percent");
+        ulong marketRotationTicks = GetU64(value, 0, "market_rotation_ticks");
         ulong nextRotTick = GetU64(value, 0, "next_market_rotation_tick");
+        string actionMessage = GetStr(value, 0, "action_message") ?? string.Empty;
 
         var plots = new List<PlotView>();
         if (TryGetField(value, 0, "plots", out uint plotsIdx))
@@ -165,7 +177,7 @@ public static class FarmViewDecoder
                         false,
                         isReady,
                         GetStr(value, pNode, "crop_id"),
-                        GetStr(value, pNode, "icon") ?? "🌱",
+                        GetStr(value, pNode, "icon") ?? string.Empty,
                         GetU64(value, pNode, "planted_at"),
                         GetU64(value, pNode, "ready_at"),
                         GetU64(value, pNode, "grow_time")));
@@ -179,8 +191,8 @@ public static class FarmViewDecoder
             foreach (uint sNode in value.Nodes[(int)seedsIdx].AsSequence())
             {
                 seeds.Add(new SeedStackView(
-                    GetStr(value, sNode, "id") ?? "",
-                    GetStr(value, sNode, "icon") ?? "🌱",
+                    GetStr(value, sNode, "id") ?? string.Empty,
+                    GetStr(value, sNode, "icon") ?? string.Empty,
                     GetU32(value, sNode, "amount")));
             }
         }
@@ -191,10 +203,11 @@ public static class FarmViewDecoder
             foreach (uint cNode in value.Nodes[(int)cropsIdx].AsSequence())
             {
                 crops.Add(new CropStackView(
-                    GetStr(value, cNode, "id") ?? "",
-                    GetStr(value, cNode, "icon") ?? "🌾",
+                    GetStr(value, cNode, "id") ?? string.Empty,
+                    GetStr(value, cNode, "icon") ?? string.Empty,
                     GetU32(value, cNode, "amount"),
-                    GetU32(value, cNode, "unit_sell_price")));
+                    GetU32(value, cNode, "unit_sell_price"),
+                    GetU32(value, cNode, "total_sell_value")));
             }
         }
 
@@ -204,14 +217,17 @@ public static class FarmViewDecoder
             foreach (uint mNode in value.Nodes[(int)marketIdx].AsSequence())
             {
                 listings.Add(new MarketListingView(
-                    GetStr(value, mNode, "id") ?? "",
-                    GetStr(value, mNode, "icon") ?? "🌱",
+                    GetStr(value, mNode, "id") ?? string.Empty,
+                    GetStr(value, mNode, "icon") ?? string.Empty,
                     GetU32(value, mNode, "base_buy_price"),
                     GetU32(value, mNode, "base_sell_price"),
                     GetU32(value, mNode, "buy_price"),
                     GetU32(value, mNode, "sell_price"),
                     GetU64(value, mNode, "grow_time"),
-                    GetF64(value, mNode, "modifier")));
+                    GetF64(value, mNode, "modifier"),
+                    GetS32(value, mNode, "profit_per_seed"),
+                    GetS32(value, mNode, "trend_percent"),
+                    GetBool(value, mNode, "is_modified")));
             }
         }
 
@@ -223,11 +239,18 @@ public static class FarmViewDecoder
             growing,
             totalSeeds,
             totalCrops,
+            totalBarnValue,
             nextPlotPrice,
+            plotPriceGrowth,
+            canBuyPlot,
             manualRotateCost,
+            canRotateMarket,
             cropCatalogSize,
             marketTrend,
+            marketTrendPercent,
+            marketRotationTicks,
             nextRotTick,
+            actionMessage,
             plots,
             seeds,
             crops,
@@ -258,6 +281,13 @@ public static class FarmViewDecoder
         arena.Nodes[(int)idx].AsScalar().Kind == ScalarKind.StrVal
             ? arena.Nodes[(int)idx].AsScalar().AsStr()
             : null;
+
+    public static int GetS32(StructuredValue arena, uint mapIdx, string key) =>
+        TryGetField(arena, mapIdx, key, out uint idx) &&
+        arena.Nodes[(int)idx].Kind == ValueNodeKind.Scalar &&
+        arena.Nodes[(int)idx].AsScalar().Kind == ScalarKind.S32Val
+            ? arena.Nodes[(int)idx].AsScalar().AsS32()
+            : 0;
 
     public static uint GetU32(StructuredValue arena, uint mapIdx, string key) =>
         TryGetField(arena, mapIdx, key, out uint idx) &&

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>TermFarm.Cli</RootNamespace>
+    <Description>Cross-platform Termina reactive Terminal UI (TUI) front-end for TermFarm powered by WasmGameQueue and Rust WASM game logic.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TermFarm.Client\TermFarm.Client.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
+    <PackageReference Include="Termina" Version="0.17.1" />
+  </ItemGroup>
+</Project>

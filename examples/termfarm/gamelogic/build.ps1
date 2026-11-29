@@ -18,13 +18,16 @@ if ($discoveredLibs.Count -gt 0) {
 
 Push-Location $PSScriptRoot
 try {
+    cargo test -p termfarm-data
+    if ($LASTEXITCODE -ne 0) { throw "Failed testing termfarm-data" }
+
     cargo build -p termfarm-logic --target wasm32-unknown-unknown --release
     if ($LASTEXITCODE -ne 0) { throw "Failed building termfarm-logic" }
 
-    cargo run -p termfarm-componentize --release -- `
+    cargo run -p termfarm-packager --release -- `
         target/wasm32-unknown-unknown/release/termfarm_logic.wasm `
-        ../artifacts/termfarm_logic.wasm
-    if ($LASTEXITCODE -ne 0) { throw "Failed encoding WebAssembly Component" }
+        ../artifacts
+    if ($LASTEXITCODE -ne 0) { throw "Failed packaging TermFarm WASM component and static data artifacts" }
 }
 finally {
     Pop-Location

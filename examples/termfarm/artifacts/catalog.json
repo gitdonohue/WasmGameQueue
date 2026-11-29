@@ -1,0 +1,44 @@
+{
+  "gameId": "termfarm",
+  "logic": {
+    "file": "termfarm_logic.wasm",
+    "sha256": "2cef9fc2a40a47d397c18ba963a699b59626a2618f930cf54c2499dcc434c534"
+  },
+  "bootstrapPacks": [
+    {
+      "id": "economy-base",
+      "title": "Base Economy",
+      "icon": "🪙",
+      "appliedMessage": "Base economy parameters loaded.",
+      "namespace": "termfarm.economy",
+      "schemaVersion": "1.0.0",
+      "mode": "replace-all",
+      "file": "data/termfarm.economy.v1.0.0.wgqv",
+      "sha256": "c42d1c4dbda5103111acf19859f6acb1444b7cd4406ab3ddfeaf3a1a93bdc9f3"
+    },
+    {
+      "id": "crops-base",
+      "title": "Base Crops Catalog",
+      "icon": "🌾",
+      "appliedMessage": "Base crops catalog loaded.",
+      "namespace": "termfarm.crops",
+      "schemaVersion": "1.0.0",
+      "mode": "replace-all",
+      "file": "data/termfarm.crops.v1.0.0.wgqv",
+      "sha256": "c70b586af13daf84ea45fcf1dcc86b3135ac9439e74d17dc14f7b61eb430b26e"
+    }
+  ],
+  "liveOpsOverlays": [
+    {
+      "id": "harvest-festival",
+      "title": "Harvest Festival",
+      "icon": "🎃",
+      "appliedMessage": "Live-Ops Static Data Overlay applied: 🎃 Pumpkin added & berry/melon sell prices boosted!",
+      "namespace": "termfarm.crops",
+      "schemaVersion": "1.1.0",
+      "mode": "overlay",
+      "file": "data/termfarm.crops.harvest_festival.v1.1.0.wgqv",
+      "sha256": "022c9bd42b94f8e53eb10a5e7d9a0b46701d69cc398c24a72ec50c04b6c13f40"
+    }
+  ]
+}

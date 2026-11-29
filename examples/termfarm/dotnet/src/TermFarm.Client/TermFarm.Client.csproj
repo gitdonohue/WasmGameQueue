@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>TermFarm.Client</RootNamespace>
-    <Description>Session controller, static data catalog, and replay validator for the TermFarm WasmGameQueue example.</Description>
+    <Description>Thin host session controller, artifact catalog loader, and replay validator for the TermFarm WasmGameQueue example.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -11,7 +11,13 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="..\..\..\artifacts\termfarm_logic.wasm" Link="termfarm_logic.wasm">
+    <None Include="..\..\..\artifacts\catalog.json" Link="artifacts\catalog.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\..\..\artifacts\termfarm_logic.wasm" Link="artifacts\termfarm_logic.wasm">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\..\..\artifacts\data\*.wgqv" Link="artifacts\data\%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>

@@ -1,18 +1,32 @@
 using TermFarm.Client;
 using WasmGameQueue.Protocol;
+using WasmGameQueue.Runtime.Sequencer;
 using Xunit;
 
 namespace TermFarm.Tests;
 
 public sealed class TermFarmEndToEndTests
 {
-    private static byte[] LoadCompiledRustComponent() =>
-        File.ReadAllBytes(TermFarmSessionController.ResolveDefaultWasmPath());
+    [Fact]
+    public void RustCatalog_LoadsAndVerifiesWasmAndStaticDataSha256DigestsBitForBit()
+    {
+        TermFarmCatalog catalog = TermFarmCatalog.LoadDefault();
+
+        Assert.Equal("termfarm", catalog.GameId);
+        Assert.True(catalog.LogicWasmBytes.Length > 0);
+        Assert.NotEqual(Sha256Digest.Zero, catalog.LogicDigest);
+        Assert.Equal(2, catalog.BootstrapPacks.Count);
+        Assert.Contains(catalog.BootstrapPacks, p => p.Namespace == "termfarm.economy" && p.Mode == DataLoadMode.ReplaceAll);
+        Assert.Contains(catalog.BootstrapPacks, p => p.Namespace == "termfarm.crops" && p.Mode == DataLoadMode.ReplaceAll);
+        Assert.Single(catalog.LiveOpsOverlays);
+        Assert.Equal("harvest-festival", catalog.LiveOpsOverlays[0].Id);
+        Assert.Equal(DataLoadMode.Overlay, catalog.LiveOpsOverlays[0].Mode);
+    }
 
     [Fact]
     public void TermFarmRustComponent_BootstrapsExactTermFarmDefaults_AndSkipsIdleTicks()
     {
-        using var session = new TermFarmSessionController(LoadCompiledRustComponent());
+        using TermFarmSessionController session = TermFarmSessionController.CreateDefault();
         session.StartNewSession(seed: 12345UL);
 
         string logDump = string.Join(" | ", session.ActivityLog.Select(a => $"{a.CommandSummary}=>{a.Status}({a.DetailMessage})"));
@@ -23,7 +37,17 @@ public sealed class TermFarmEndToEndTests
         Assert.Equal(13u, session.CurrentFarm.CropCatalogSize);
         Assert.Equal(3, session.CurrentFarm.MarketListings.Count);
         Assert.Equal(100u, session.CurrentFarm.NextPlotPrice);
+        Assert.Equal(1.5, session.CurrentFarm.PlotPriceGrowth);
+        Assert.True(session.CurrentFarm.CanBuyPlot);
         Assert.Equal(350u, session.CurrentFarm.ManualRotateCost);
+        Assert.False(session.CurrentFarm.CanRotateMarket);
+        Assert.Equal(14_400UL, session.CurrentFarm.MarketRotationTicks);
+
+        // Derived listing metrics are computed in Rust
+        foreach (MarketListingView listing in session.CurrentFarm.MarketListings)
+        {
+            Assert.Equal((int)listing.SellPrice - (int)listing.BuyPrice, listing.ProfitPerSeed);
+        }
 
         // Next autonomous event is the 4-hour (14,400s) market rotation!
         Assert.Equal(14_400UL, session.NextEventTick);
@@ -40,15 +64,16 @@ public sealed class TermFarmEndToEndTests
     [Fact]
     public void FullFarmingLoop_BuyPlantFastForwardHarvestSellBuyPlotAndServerValidate()
     {
-        using var session = new TermFarmSessionController(LoadCompiledRustComponent());
+        using TermFarmSessionController session = TermFarmSessionController.CreateDefault();
         session.StartNewSession(seed: 20261129UL);
 
         MarketListingView chosenSeed = session.CurrentFarm.MarketListings[0];
         uint initialCoins = session.CurrentFarm.Coins;
 
         // 1. Buy 2 seeds from the market
-        (bool buyOk, _) = session.BuySeed(chosenSeed.Id, 2);
+        (bool buyOk, string buyMsg) = session.BuySeed(chosenSeed.Id, 2);
         Assert.True(buyOk);
+        Assert.Contains(chosenSeed.Id, buyMsg);
         Assert.Equal(initialCoins - chosenSeed.BuyPrice * 2, session.CurrentFarm.Coins);
         Assert.Equal(2u, session.CurrentFarm.TotalSeeds);
 
@@ -64,25 +89,35 @@ public sealed class TermFarmEndToEndTests
         (ResponseEnvelope ffResp, IReadOnlyList<string> notes) = session.FastForward(chosenSeed.GrowTimeTicks);
         Assert.Single(ffResp.ScheduledSteps);
         Assert.Equal(2, notes.Count);
+        Assert.All(notes, n => Assert.Contains("ready to harvest", n));
         Assert.Equal(2u, session.CurrentFarm.ReadyToHarvest);
 
-        // 4. Harvest mature plots & sell all crops
-        Assert.True(session.Harvest().Success);
+        // 4. Harvest mature plots & verify Rust-computed barn value before selling
+        (bool harvestOk, string harvestMsg) = session.Harvest();
+        Assert.True(harvestOk);
+        Assert.Contains("Harvested", harvestMsg);
         Assert.Equal(2u, session.CurrentFarm.TotalCrops);
+        Assert.True(session.CurrentFarm.TotalBarnValue > 0);
+        Assert.Equal(session.CurrentFarm.Crops[0].TotalSellValue, session.CurrentFarm.TotalBarnValue);
 
-        Assert.True(session.SellCrops().Success);
+        (bool sellOk, string sellMsg) = session.SellCrops();
+        Assert.True(sellOk);
+        Assert.Contains("Sold 2 crop(s)", sellMsg);
         Assert.Equal(0u, session.CurrentFarm.TotalCrops);
+        Assert.Equal(0u, session.CurrentFarm.TotalBarnValue);
         Assert.True(session.CurrentFarm.Coins > initialCoins - chosenSeed.BuyPrice * 2);
 
-        // 5. Fast-forward 4 hours (14,400 ticks) -> autonomous market rotation fires in 1 event step!
-        (ResponseEnvelope rotResp, _) = session.FastForward(14_400);
+        // 5. Fast-forward one full market rotation -> autonomous market rotation fires in 1 event step!
+        (ResponseEnvelope rotResp, _) = session.FastForward(session.CurrentFarm.MarketRotationTicks);
         Assert.True(rotResp.ScheduledSteps.Count >= 1);
         Assert.Contains(
             rotResp.ScheduledSteps.SelectMany(s => s.Events),
             ev => ev.EventKind == "market.rotated");
 
-        // 6. Apply Live-Ops Harvest Festival static data overlay mid-session (adds 🎃 pumpkin -> 14 crops!)
-        Assert.True(session.ApplyHarvestFestivalOverlay().Success);
+        // 6. Apply Rust-authored Live-Ops Harvest Festival static data overlay mid-session (adds 🎃 pumpkin -> 14 crops!)
+        string overlayId = session.Catalog.LiveOpsOverlays[0].Id;
+        Assert.True(session.ApplyLiveOpsOverlay(overlayId).Success);
+        Assert.True(session.IsOverlayActive(overlayId));
         Assert.Equal(14u, session.CurrentFarm.CropCatalogSize);
 
         // 7. Create WGQS Snapshot & run Authoritative Server Replay Validation!
@@ -96,16 +131,17 @@ public sealed class TermFarmEndToEndTests
 
         // 8. Export & reload portable WGQI replay archive into a brand-new controller
         byte[] archive = session.ExportPortableReplayArchive();
-        using var reloaded = new TermFarmSessionController(LoadCompiledRustComponent());
+        using TermFarmSessionController reloaded = TermFarmSessionController.CreateDefault();
         reloaded.LoadPortableReplayArchive(archive);
         Assert.Equal(session.CurrentFarm.Coins, reloaded.CurrentFarm.Coins);
         Assert.Equal(14u, reloaded.CurrentFarm.CropCatalogSize);
+        Assert.True(reloaded.IsOverlayActive(overlayId));
     }
 
     [Fact]
     public void PlotPricing_ManualMarketRotate_AndRuleRejections_MatchTermFarmSemantics()
     {
-        using var session = new TermFarmSessionController(LoadCompiledRustComponent());
+        using TermFarmSessionController session = TermFarmSessionController.CreateDefault();
         session.StartNewSession(seed: 999UL);
 
         // Starting coins = 150, manual rotate costs 350 -> rejected atomically without mutating coins!
@@ -119,10 +155,33 @@ public sealed class TermFarmEndToEndTests
         Assert.Equal(4u, session.CurrentFarm.TotalPlots);
         Assert.Equal(50u, session.CurrentFarm.Coins);
         Assert.Equal(150u, session.CurrentFarm.NextPlotPrice);
+        Assert.False(session.CurrentFarm.CanBuyPlot);
 
         // Attempt to buy Plot #5 with only 50 coins -> rejected atomically!
         Assert.False(session.BuyPlot().Success);
         Assert.Equal(4u, session.CurrentFarm.TotalPlots);
         Assert.Equal(50u, session.CurrentFarm.Coins);
+    }
+
+    [Fact]
+    public void LoadPortableReplayArchive_ThrowsWhenArchiveReferencesMissingLogicArtifact()
+    {
+        // Build an archive whose LoadLogic references a non-existent digest (simulating corrupted/incompatible save)
+        var brokenCommands = new CommandEnvelope[]
+        {
+            new(0, 0, new InitSessionCommand("broken-save", 1UL, ExecutionProfile.Default, StructuredValue.Empty)),
+            new(1, 0, new LoadLogicCommand(Sha256Digest.Compute("non-existent-wasm"u8))),
+        };
+        byte[] brokenArchive = WireCodec.EncodeCommandQueue(brokenCommands, bundledArtifacts: null);
+
+        using TermFarmSessionController session = TermFarmSessionController.CreateDefault();
+        Assert.Throws<InvalidOperationException>(() => session.LoadPortableReplayArchive(brokenArchive));
+        Assert.Equal(SequencerState.Unbound, session.SequencerState);
+
+        // Session controller remains cleanly usable after rejecting the broken archive
+        session.StartNewSession(seed: 42UL);
+        Assert.Equal(SequencerState.Active, session.SequencerState);
+        Assert.Equal(150u, session.CurrentFarm.Coins);
+        Assert.Equal(3u, session.CurrentFarm.TotalPlots);
     }
 }

@@ -242,10 +242,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "termfarm-componentize"
+name = "termfarm-data"
 version = "0.1.0"
 dependencies = [
- "wit-component 0.263.0",
+ "sha2",
 ]
 
 [[package]]
@@ -254,6 +254,14 @@ version = "0.1.0"
 dependencies = [
  "sha2",
  "wit-bindgen",
+]
+
+[[package]]
+name = "termfarm-packager"
+version = "0.1.0"
+dependencies = [
+ "termfarm-data",
+ "wit-component 0.263.0",
 ]
 
 [[package]]

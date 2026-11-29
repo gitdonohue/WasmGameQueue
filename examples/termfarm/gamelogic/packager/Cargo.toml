@@ -1,0 +1,9 @@
+[package]
+name = "termfarm-packager"
+version = "0.1.0"
+edition = "2024"
+description = "Packages TermFarm Rust WASM Component logic, canonical static data packs, and catalog.json into artifacts/"
+
+[dependencies]
+termfarm-data = { path = "../data" }
+wit-component = "0.263.0"

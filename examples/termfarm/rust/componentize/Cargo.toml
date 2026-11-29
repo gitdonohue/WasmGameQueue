@@ -1,8 +1,0 @@
-[package]
-name = "termfarm-componentize"
-version = "0.1.0"
-edition = "2024"
-description = "Wraps the wasm32-unknown-unknown termfarm-logic cdylib into a validated WebAssembly Component"
-
-[dependencies]
-wit-component = "0.263.0"

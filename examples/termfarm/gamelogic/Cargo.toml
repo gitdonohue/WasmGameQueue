@@ -2,7 +2,8 @@
 resolver = "2"
 members = [
     "logic",
-    "componentize",
+    "data",
+    "packager",
 ]
 
 [profile.release]
