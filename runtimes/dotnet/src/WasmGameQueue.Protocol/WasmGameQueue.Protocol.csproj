@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>WasmGameQueue.Protocol</RootNamespace>
+    <Description>Deterministic WIT data model, StructuredValue arena, canonical SHA-256 hashing, and WGQI/WGQO/WGQS wire codecs.</Description>
+  </PropertyGroup>
+</Project>

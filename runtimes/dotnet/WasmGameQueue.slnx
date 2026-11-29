@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/WasmGameQueue.Protocol/WasmGameQueue.Protocol.csproj" />
+    <Project Path="src/WasmGameQueue.Runtime/WasmGameQueue.Runtime.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WasmGameQueue.Tests/WasmGameQueue.Tests.csproj" />
+  </Folder>
+</Solution>

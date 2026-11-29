@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>WasmGameQueue.Runtime</RootNamespace>
+    <Description>Deterministic WasmGameQueue host runtime, Next-Event Horizon Sequencer, WASM binary validator, and Wasmtime Canonical ABI sandbox.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WasmGameQueue.Protocol\WasmGameQueue.Protocol.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Wasmtime" Version="50.0.1" />
+  </ItemGroup>
+</Project>

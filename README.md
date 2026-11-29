@@ -56,6 +56,6 @@ See **[`docs/architecture.md`](docs/architecture.md)** for full state diagrams, 
 
 `WasmGameQueue` targets three **independent native host runtimes** verified against a shared cross-runtime, cross-architecture (`x86_64` / `ARM64`) Golden Conformance Suite:
 
-- **.NET Runtime** — Native C#/.NET implementation targeting Unity, Godot C#, and MonoGame clients as well as ASP.NET Core / Orleans validation backends.
+- **[.NET Runtime (`runtimes/dotnet/`)](runtimes/dotnet/WasmGameQueue.slnx)** — Native C# / `.NET 10.0` implementation (`WasmGameQueue.Protocol` + `WasmGameQueue.Runtime`) wired to `Wasmtime` Component Model (`WithComponentModel`, `WithCraneliftNaNCanonicalization`, zero-import `ComponentLinker`, deterministic memory/fuel limits, `WGQI`/`WGQO`/`WGQS` binary codecs, and Next-Event `QueueSequencer`). Build and test with `dotnet test runtimes/dotnet/WasmGameQueue.slnx`.
 - **Rust Runtime** — Native Rust implementation targeting high-density Linux validation services, CLI replay/bisect tooling, and Rust game engines.
 - **C Runtime** — Portable C11/C17 zero-GC implementation with custom allocator hooks and interpreter/AOT execution for Unreal Engine, custom C/C++ engines, mobile (`iOS`/`Android`), and JIT-restricted consoles.
