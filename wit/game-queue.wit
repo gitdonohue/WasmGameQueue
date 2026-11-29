@@ -1,0 +1,250 @@
+package wasm-game-queue:core@0.1.0;
+
+/// Core data types shared across host queue runtimes (.NET, Rust, C)
+/// and guest game logic components via the WebAssembly Canonical ABI.
+interface types {
+    /// A 256-bit SHA-256 digest represented inline as four little-endian 64-bit words
+    /// (32 bytes total), avoiding dynamic heap allocations across the Canonical ABI.
+    record sha256-digest {
+        w0: u64,
+        w1: u64,
+        w2: u64,
+        w3: u64,
+    }
+
+    /// Semantic version identifier for logic components and schemas.
+    record semver {
+        major: u32,
+        minor: u32,
+        patch: u32,
+    }
+
+    /// Primitive scalar values lifted/lowered directly by the Canonical ABI.
+    variant scalar-value {
+        none-val,
+        bool-val(bool),
+        s32-val(s32),
+        s64-val(s64),
+        u32-val(u32),
+        u64-val(u64),
+        f32-val(f32),
+        f64-val(f64),
+        str-val(string),
+        bytes-val(list<u8>),
+    }
+
+    /// Key-value field inside a mapping node, referencing a child index in the arena.
+    /// Canonical form requires entries sorted lexicographically by UTF-8 `key` bytes
+    /// with strictly unique keys per mapping.
+    record field-entry {
+        key: string,
+        node-index: u32,
+    }
+
+    /// Tagged union/variant value referencing an optional child payload index in the arena.
+    record tagged-entry {
+        tag: string,
+        payload-index: option<u32>,
+    }
+
+    /// A single node in a flat, acyclic structured value arena.
+    /// Topological invariant: every referenced child index MUST satisfy `child > parent`.
+    variant value-node {
+        scalar(scalar-value),
+        sequence(list<u32>),
+        mapping(list<field-entry>),
+        tagged(tagged-entry),
+    }
+
+    /// A structured value tree laid out as a contiguous node arena (root at `nodes[0]`).
+    /// An empty `nodes` list represents the unit/empty value.
+    record structured-value {
+        nodes: list<value-node>,
+    }
+
+    /// Deterministic logical clock coordinates supplied exclusively by the command queue.
+    record logical-clock {
+        /// Monotonically non-decreasing simulation tick or logical millisecond timestamp.
+        tick: u64,
+        /// Strictly consecutive command sequence number in the session stream.
+        sequence: u64,
+    }
+
+    /// Mandatory scheduling horizon returned by guest logic after every state transition
+    /// so replay and live hosts skip idle ticks in O(events) instead of stepping every tick.
+    variant event-schedule {
+        /// Simulation is quiescent; no autonomous events will fire until an external
+        /// command arrives, allowing unbounded tick fast-forwarding.
+        none-scheduled,
+        /// Next autonomous simulation event fires `u64` ticks after the operation's tick
+        /// (`next_event_tick = current_tick + delta`). `0` denotes an immediate same-tick
+        /// follow-up event bounded by the session's `max_zero_tick_cascades` limit.
+        after-ticks(u64),
+    }
+
+    /// Session genesis configuration delivered by an `InitSession` host command.
+    record session-init {
+        session-id: string,
+        /// Explicit initial seed for the guest's deterministic PRNG.
+        initial-seed: u64,
+        clock: logical-clock,
+        params: structured-value,
+    }
+
+    /// Application strategy when loading static data into a named namespace.
+    enum data-load-mode {
+        /// Replace any dataset previously bound to the target namespace.
+        replace-all,
+        /// Deterministically merge/overlay entries onto the existing namespace dataset.
+        overlay,
+    }
+
+    /// Static balance/configuration dataset delivered via a `LoadStaticData` command.
+    record static-data-pack {
+        /// Logical dataset namespace (e.g., "combat.skills", "economy.shop-items").
+        namespace: string,
+        schema-version: semver,
+        content-digest: sha256-digest,
+        mode: data-load-mode,
+        payload: structured-value,
+    }
+
+    /// A game domain command envelope dispatched from the host sequencer to guest logic.
+    record domain-command {
+        clock: logical-clock,
+        /// Optional player or entity actor identifier within the session.
+        actor-id: option<string>,
+        /// Domain operation name (e.g., "player.move", "inventory.craft-item").
+        command-kind: string,
+        /// Structured command arguments lifted without JSON/Protobuf serialization.
+        payload: structured-value,
+    }
+
+    /// Deterministic domain event or verifiable external side-effect intent.
+    record domain-event {
+        event-kind: string,
+        payload: structured-value,
+    }
+
+    /// Successful execution receipt produced by a domain command.
+    record command-outcome {
+        response: structured-value,
+        events: list<domain-event>,
+        /// Mandatory tick delta from `cmd.clock.tick` until the next autonomous event.
+        schedule: event-schedule,
+    }
+
+    /// Outcome of jumping the simulation clock directly to a scheduled autonomous event tick.
+    record tick-outcome {
+        /// Ordered autonomous domain events emitted at the scheduled tick.
+        events: list<domain-event>,
+        /// Mandatory tick delta from the processed tick until the subsequent autonomous event.
+        schedule: event-schedule,
+    }
+
+    /// Logical rule rejection (e.g., insufficient currency or cooldown active).
+    /// Returning a rejection MUST leave guest simulation state and event schedule unmodified.
+    record domain-rejection {
+        code: string,
+        message: string,
+        details: structured-value,
+    }
+
+    /// Non-recoverable lifecycle error during init, static data binding, stepping, or migration.
+    record lifecycle-failure {
+        code: string,
+        message: string,
+    }
+
+    /// Portable simulation state exported for checkpointing or live-ops logic upgrades.
+    record state-snapshot {
+        schema-version: semver,
+        /// Simulation tick at which this snapshot was exported.
+        tick: u64,
+        /// Pending autonomous event horizon relative to `tick`.
+        schedule: event-schedule,
+        state-digest: sha256-digest,
+        /// Structured state representation (preferred for cross-version schema migration).
+        structured-state: structured-value,
+        /// Optional canonical binary buffer for dense numerical/grid simulation state.
+        auxiliary-blob: list<u8>,
+    }
+
+    /// Self-describing metadata exported by a game logic component.
+    record component-descriptor {
+        game-id: string,
+        logic-version: semver,
+        state-schema-version: semver,
+    }
+}
+
+/// Deterministic contract exported by every WasmGameQueue game logic component.
+interface guest-logic {
+    use types.{
+        sha256-digest,
+        semver,
+        structured-value,
+        logical-clock,
+        event-schedule,
+        session-init,
+        static-data-pack,
+        domain-command,
+        command-outcome,
+        tick-outcome,
+        domain-rejection,
+        lifecycle-failure,
+        state-snapshot,
+        component-descriptor,
+    };
+
+    /// Return static component identity and schema version metadata.
+    describe: func() -> component-descriptor;
+
+    /// Initialize fresh simulation state at session genesis and return the initial event schedule.
+    init-session: func(config: session-init) -> result<event-schedule, lifecycle-failure>;
+
+    /// Bind or update a named static data namespace at `clock` and return the updated event schedule.
+    apply-static-data: func(
+        clock: logical-clock,
+        pack: static-data-pack,
+    ) -> result<event-schedule, lifecycle-failure>;
+
+    /// Remove a previously bound static data namespace at `clock` and return the updated schedule.
+    remove-static-data: func(
+        clock: logical-clock,
+        namespace: string,
+    ) -> result<event-schedule, lifecycle-failure>;
+
+    /// Advance simulation directly to `tick` (matching the previously scheduled next-event horizon),
+    /// process due autonomous events, and return the new `event-schedule`.
+    step-next-event: func(tick: u64) -> result<tick-outcome, lifecycle-failure>;
+
+    /// Execute a single domain command atomically at `cmd.clock.tick` (after the host has
+    /// already stepped all autonomous events scheduled at `<= cmd.clock.tick`) and return
+    /// the outcome alongside the mandatory updated `event-schedule`.
+    apply-command: func(cmd: domain-command) -> result<command-outcome, domain-rejection>;
+
+    /// Compute the canonical 256-bit digest of the current logical simulation state.
+    compute-state-hash: func() -> sha256-digest;
+
+    /// Export complete simulation state and pending `event-schedule` at `tick`.
+    export-state: func(tick: u64) -> result<state-snapshot, lifecycle-failure>;
+
+    /// Restore simulation state from a compatible checkpoint snapshot and return its `event-schedule`.
+    import-state: func(snapshot: state-snapshot) -> result<event-schedule, lifecycle-failure>;
+
+    /// Deterministically migrate simulation state from an earlier logic version at `clock`
+    /// and return the post-migration `event-schedule`.
+    migrate-state: func(
+        clock: logical-clock,
+        from-logic-version: semver,
+        prior-state: state-snapshot,
+        migration-params: structured-value,
+    ) -> result<event-schedule, lifecycle-failure>;
+}
+
+/// Zero-import sandboxed world for WasmGameQueue game logic components.
+/// Host runtimes MUST reject any component importing WASI or ambient host APIs.
+world game-component {
+    export guest-logic;
+}

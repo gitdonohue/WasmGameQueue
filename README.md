@@ -1,26 +1,61 @@
-### WasmGameQueue
+# WasmGameQueue
 
 ## Introduction
 
-A game command queue runtime meant to run command queues in a deterministic way.
-Using WASM as a runtime, game logic can be written in several languages, using the WebAssembly Component Model to avoid too much serialization overhead.
-The command queues should be runnable on different runtimes and different platforms, yet yield the same outcomes consistently.
-The typical use-case would be to do server-side validation of offline play sessions.
-The game logic and static data would be commands themselves, so the ruintime would not to need to have the logic baked-in.
-This would allow for game logic updates, which is important for games as a service.
+**WasmGameQueue** is a deterministic game command queue runtime built on WebAssembly and the **WebAssembly Component Model**.
 
-## Components
+Game logic can be authored in multiple languages (Rust, C#, C/C++, Go, etc.) while avoiding traditional wire-serialization overhead (JSON/Protobuf) across the host/guest boundary via WIT and the Canonical ABI. Identical command queues execute across independent host runtimes and CPU architectures (`x86_64`, `ARM64`) and consistently yield bit-identical state transitions, responses, and cryptographic state hashes.
 
-# System Architecture
-- Component blocks
-- Protocols
+The primary use case is **authoritative server-side validation of offline play sessions** for Games-as-a-Service (GaaS). Both **game logic** (`.wasm` components) and **static balance data** are delivered as in-band commands within the queue itself—keeping the host runtime completely game-agnostic and enabling deterministic live-ops logic and data updates mid-session. To make replaying sparse offline sessions fast, guest logic is required by the WIT interface to return the **number of ticks until the next autonomous event** (`event-schedule`), allowing replay engines to jump directly across idle tick spans without stepping single ticks.
 
-# Data Specifications
-- Specification for the input command queue.
-- Specification for the output response queue.
-- Specification for the state snapshots.
+---
 
-# Runtimes
-- Dotnet runtime
-- Rust runtime
-- C runtime
+## Documentation Index
+
+- **[System Architecture (`docs/architecture.md`)](docs/architecture.md)** — Full architectural specification covering topology, host/guest component blocks, next-event horizon fast-forwarding, the flat `structured-value` arena, lifecycle & GaaS live-ops protocols, offline validation security, and cross-runtime determinism rules.
+- **[Host/Guest WIT Contract (`wit/game-queue.wit`)](wit/game-queue.wit)** — WebAssembly Component Model interface (`wasm-game-queue:core@0.1.0`) defining the zero-import `game-component` world, mandatory `event-schedule` returns, and Canonical ABI types.
+
+---
+
+## System Architecture
+
+Every play session is modeled as a discrete-event deterministic Replicated State Machine $(\Sigma_{k+1}, R_k) = \Delta(\Sigma_k, C_k)$ where active logic, hydrated static data namespaces, guest simulation state, current simulation tick, scheduled next-event horizon, and a rolling `SHA-256` transcript hash advance purely from queue inputs.
+
+### Component Blocks
+
+Each host runtime implementation is composed of six core subsystems paired with a zero-import Guest WASM Component:
+
+1. **Queue Frame Decoder & Value Validator** — Validates monotonic sequence numbers, logical ticks, and acyclic forward-indexed `structured-value` DAG invariants (`child_index > parent_index`, canonically sorted map keys).
+2. **Queue Sequencer & Horizon Scheduler** — Deterministic lifecycle state machine (`Unbound` $\rightarrow$ `Bootstrap` $\rightarrow$ `Active` / `Faulted`) that tracks `next_event_tick`, fast-forwards due autonomous events via `step-next-event` without single-tick stepping, routes host control commands (`InitSession`, `LoadLogic`, `UpgradeLogic`, `LoadStaticData`, `AdvanceClock`, `CreateSnapshot`, `RestoreSnapshot`), and dispatches `DomainCommand` items.
+3. **Artifact Resolver & Catalog Verifier** — Resolves content-addressed (`SHA-256`) logic components and static data packs from a trusted GaaS artifact catalog (on validation servers) or verified inline replay bundles.
+4. **WASM Component Sandbox** — Validates guest modules against the deterministic WASM subset (rejecting WASI imports, `threads`, and `relaxed-simd`), enforces deterministic `ExecutionProfile` limits (64 KiB page caps, NaN canonicalization, cascade/event-span bounds, canonical opcode fuel), and performs Canonical ABI lifting/lowering.
+5. **Snapshot & Lineage Manager** — Orchestrates `export-state`, `import-state`, and `migrate-state` calls, binding guest state and pending `event-schedule` horizons together with the exact active `logic_digest` and ordered `static_data_manifest`.
+6. **Transcript Hasher & Response Emitter** — Emits `1:1` correlated `ResponseEnvelope` receipts (bundling any intermediate scheduled tick events alongside the command outcome) and maintains the rolling `SHA-256` session commitment.
+
+### Protocols
+
+- **Next-Event Fast-Forward Protocol** — Every state-transitioning guest function returns a mandatory `event-schedule` (`after-ticks(u64)` or `none-scheduled`). Hosts jump directly from scheduled event tick to scheduled event tick (`ev_tick <= cmd.tick` resolved prior to `cmd`), reducing hours of sparse offline replay to $O(\text{events} + \text{commands})$ boundary calls and guaranteeing identical call traces between 60 Hz live clients and fast-replay validation servers.
+- **Host $\leftrightarrow$ Guest Component Protocol (`wit/game-queue.wit`)** — Pure export-driven WIT world (`game-component` with zero host imports) exchanging typed envelopes and flat `structured-value` node arenas directly across the Canonical ABI.
+- **Live-Ops GaaS Update Protocol** — Supports in-band static balance hot-swaps (`replace-all` and `overlay` modes per namespace) and atomic `UpgradeLogic` handoffs (`old.export-state` $\rightarrow$ instantiate new component $\rightarrow$ replay active static data manifest $\rightarrow$ `new.migrate-state`), dynamically recalculating `event-schedule` horizons across updates.
+- **Offline Recording & Server Validation Protocol** — Clients start from a server-signed **Session Anchor**, execute and log commands offline against content digests, and upload compact command streams on reconnect. Validation servers enforce artifact allowlists and clock envelopes, fast-forward replay from the trusted anchor, and verify final state and transcript hashes.
+- **Cross-Runtime Determinism Protocol** — Mandates positive quiet NaN canonicalization (`0x7fc00000` / `0x7ff8000000000000`), guest-compiled math (`libm`/fixed-point), identical `memory.grow` ceilings, canonical trap codes, and domain-separated little-endian `SHA-256` hashing.
+
+See **[`docs/architecture.md`](docs/architecture.md)** for full state diagrams, sequence flows, and determinism rules.
+
+---
+
+## Data Specifications
+
+- **Input Command Queue (`WGQI`)** — Append-only stream of versioned `CommandEnvelope` frames carrying monotonic sequence numbers, logical clock ticks, lifecycle/artifact/clock-advance commands, and `structured-value` domain payloads (with optional content-addressed inline artifact bundling for standalone replays).
+- **Output Response Queue (`WGQO`)** — `1:1` sequence-correlated stream of `ResponseEnvelope` records capturing fast-forwarded `scheduled_steps`, `Applied` outcomes (structured return values + ordered `domain-event` intents), `DomainRejected` rule errors, or canonical fault codes alongside `next_event_tick` and rolling `SHA-256` transcript digests.
+- **State Snapshots (`WGQS`)** — Self-describing checkpoint envelopes binding session lineage (`sequence`, `logical_tick`, `next_event_tick`, `transcript_digest`), active `logic_digest`, ordered `static_data_manifest`, and the guest `state-snapshot`.
+
+---
+
+## Runtimes
+
+`WasmGameQueue` targets three **independent native host runtimes** verified against a shared cross-runtime, cross-architecture (`x86_64` / `ARM64`) Golden Conformance Suite:
+
+- **.NET Runtime** — Native C#/.NET implementation targeting Unity, Godot C#, and MonoGame clients as well as ASP.NET Core / Orleans validation backends.
+- **Rust Runtime** — Native Rust implementation targeting high-density Linux validation services, CLI replay/bisect tooling, and Rust game engines.
+- **C Runtime** — Portable C11/C17 zero-GC implementation with custom allocator hooks and interpreter/AOT execution for Unreal Engine, custom C/C++ engines, mobile (`iOS`/`Android`), and JIT-restricted consoles.
