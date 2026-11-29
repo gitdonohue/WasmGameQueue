@@ -15,6 +15,7 @@ The primary use case is **authoritative server-side validation of offline play s
 - **[System Architecture (`docs/architecture.md`)](docs/architecture.md)** — Full architectural specification covering topology, host/guest component blocks, next-event horizon fast-forwarding, the flat `structured-value` arena, lifecycle & GaaS live-ops protocols, offline validation security, and cross-runtime determinism rules.
 - **[Host/Guest WIT Contract (`wit/game-queue.wit`)](wit/game-queue.wit)** — WebAssembly Component Model interface (`wasm-game-queue:core@0.1.0`) defining the zero-import `game-component` world, mandatory `event-schedule` returns, and Canonical ABI types.
 - **[TermFarm Example Game (`examples/termfarm/`)](examples/termfarm/README.md)** — Full idle farming game based on [`indium114/termfarm`](https://github.com/indium114/termfarm): Rust game logic & canonical static data packs (`examples/termfarm/gamelogic/`) + cross-platform [`Termina`](https://github.com/Aaronontheweb/termina) TUI CLI + `.NET 10` Windows App SDK (WinUI 3) desktop UI with time-warp and one-click server replay validation.
+- **[TermFarm2 Example Game (`examples/termfarm2/`)](examples/termfarm2/README.md)** — The same game with the languages inverted: **C#** game logic and static data (NativeAOT-LLVM WebAssembly Component) hosted by the **Rust runtime** with a **Rust** [`ratatui`](https://ratatui.rs) CLI front-end.
 
 ---
 
@@ -58,5 +59,5 @@ See **[`docs/architecture.md`](docs/architecture.md)** for full state diagrams, 
 `WasmGameQueue` targets three **independent native host runtimes** verified against a shared cross-runtime, cross-architecture (`x86_64` / `ARM64`) Golden Conformance Suite:
 
 - **[.NET Runtime (`runtimes/dotnet/`)](runtimes/dotnet/WasmGameQueue.slnx)** — Native C# / `.NET 10.0` implementation (`WasmGameQueue.Protocol` + `WasmGameQueue.Runtime`) wired to `Wasmtime` Component Model (`WithComponentModel`, `WithCraneliftNaNCanonicalization`, zero-import `ComponentLinker`, deterministic memory/fuel limits, `WGQI`/`WGQO`/`WGQS` binary codecs, and Next-Event `QueueSequencer`). Build and test with `dotnet test runtimes/dotnet/WasmGameQueue.slnx`.
-- **Rust Runtime** — Native Rust implementation targeting high-density Linux validation services, CLI replay/bisect tooling, and Rust game engines.
+- **[Rust Runtime (`runtimes/rust/`)](runtimes/rust/Cargo.toml)** — Native Rust implementation (`wasm-game-queue-protocol` + `wasm-game-queue-runtime`) on `wasmtime` with the same wire codecs, Next-Event `QueueSequencer`, artifact catalog loader and deterministic sandbox as the .NET runtime, targeting high-density Linux validation services, CLI replay/bisect tooling, and Rust game engines. Build and test with `cargo test` in `runtimes/rust`.
 - **C Runtime** — Portable C11/C17 zero-GC implementation with custom allocator hooks and interpreter/AOT execution for Unreal Engine, custom C/C++ engines, mobile (`iOS`/`Android`), and JIT-restricted consoles.

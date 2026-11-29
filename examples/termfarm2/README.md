@@ -1,0 +1,66 @@
+# TermFarm2 - WasmGameQueue Example Game (Languages Inverted)
+
+`termfarm2` is the mirror image of [`termfarm`](../termfarm/README.md). Same game (the mechanics and balance of [**indium114/termfarm**](https://github.com/indium114/termfarm)), same [`wit/game-queue.wit`](../../wit/game-queue.wit) contract, but the languages are swapped:
+
+| Concern | `termfarm` | `termfarm2` |
+| --- | --- | --- |
+| Game logic (WebAssembly Component) | Rust (`wit-bindgen`, `wasm32-unknown-unknown`) | **C#** (`componentize-dotnet`, NativeAOT-LLVM, `wasi-wasm`) |
+| Static balance data + live-ops overlays | Rust (`gamelogic/data`) | **C#** (`gamelogic/data`) |
+| Host runtime | .NET (`runtimes/dotnet`) | **Rust** (`runtimes/rust`) |
+| CLI front-end | .NET + Termina | **Rust + ratatui** |
+
+```text
+examples/termfarm2/
+  gamelogic/                 100% C#: game rules, balance data, packaging
+    logic/                   TermFarm2.Logic   -> termfarm2_logic.wasm (WASM Component, exports guest-logic)
+    data/                    TermFarm2.Data    -> canonical WGQ-VAL packs (base crops/economy + Harvest Festival overlay)
+    packager/                TermFarm2.Packager -> artifacts/ (wasm + data/*.wgqv + catalog.json)
+    build.ps1                Build everything end to end
+  artifacts/                 Pre-built, digest-verified artifacts (checked in)
+  rust/                      100% Rust: host + front-end
+    crates/client/           termfarm2-client  - game-data-free session controller over runtimes/rust
+    crates/cli/              termfarm2-cli     - ratatui terminal UI (binary: `termfarm2`)
+```
+
+## How the C# guest works
+
+- `logic/` implements `wasm-game-queue:core/guest-logic` with `BytecodeAlliance.Componentize.DotNet`. The generated WIT bindings call into `GuestLogicExportsImpl`; rules live in `FarmSimulation.cs` / `Commands.cs`.
+- The guest is a faithful port of the Rust TermFarm guest, including the SplitMix64/Xoshiro256** PRNG and domain-separated SHA-256 state hash. A test in `rust/crates/client/tests/` runs one command script against **both** guests and asserts the resulting farm views are identical.
+- NativeAOT-LLVM components import WASI. `build.ps1` plugs [`tools/wasi-deterministic-stub`](../../tools/wasi-deterministic-stub) into the component with `wac`, leaving a component whose only import is the type-only `wasm-game-queue:core/types` interface, which satisfies the sandbox's zero-ambient-authority rule.
+- The static data packs written by the C# packager are byte-for-byte identical to the packs written by the Rust packager in `termfarm`.
+
+Guest-side notes learned the hard way under NativeAOT-LLVM (wasi-wasm):
+
+- `uint.ToString()` / default interpolated-string number formatting does not terminate. Guest messages use the hand-written `MsgHandler` in `logic/Msg.cs`.
+- The first guest call initializes the managed runtime and needs far more fuel than a Rust guest, so the Rust client's `InitSession` profile sets `fuel_per_call = 200,000,000` (see `rust/crates/client/src/controller.rs`). The profile is part of the recorded queue, so server replays use the same budget.
+- SHA-256 is implemented in-guest (`logic/Sha256.cs`) so no platform crypto provider is needed.
+
+## Quick Start
+
+### Run the Rust ratatui terminal UI
+
+```powershell
+cd examples/termfarm2/rust
+. ./env.ps1        # Windows only: discovers MSVC/Windows SDK library paths if LIB is unset
+cargo run --release -p termfarm2-cli -- [options]
+```
+
+Options: `--new`, `--seed <u64>`, `--save <path>`, `--no-save`, `--paused`, `--artifacts <dir>`, `--help`. Artifacts are found automatically (or via `$TERMFARM2_ARTIFACTS`). Saves are portable `.wgqi` archives shared with the session controller.
+
+Keys: `F1-F4`/`Tab` tabs, `1/2/3` buy (`Shift` x5), `[`/`]` select seed, `P` plant, `H` harvest, `S` sell, `N` buy plot, `R` rotate market, `Space` pause, `M`/`W`/`T` time warp (+1m / +5m / +rotation), `V` server replay validation, `O` live-ops overlay, `C` snapshot, `X` new farm, `Q` quit.
+
+### Run the tests (Rust runtime executes the C# component)
+
+```powershell
+cd examples/termfarm2/rust
+. ./env.ps1
+cargo test
+```
+
+### Rebuild the C# game logic and artifacts
+
+Requires the .NET SDK, plus `Microsoft.NET.ILLink.Tasks`, the NativeAOT-LLVM packs and the WASI SDK that `componentize-dotnet` downloads on first build (see [`nuget.config`](gamelogic/nuget.config)).
+
+```powershell
+pwsh -NoProfile -File examples/termfarm2/gamelogic/build.ps1
+```
