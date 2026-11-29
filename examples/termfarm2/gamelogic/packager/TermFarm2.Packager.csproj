@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>TermFarm2.Packager</RootNamespace>
+    <Description>Packages TermFarm2 C# WASM logic component, canonical static data packs, and catalog.json into artifacts/.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\data\TermFarm2.Data.csproj" />
+    <ProjectReference Include="..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Protocol\WasmGameQueue.Protocol.csproj" />
+  </ItemGroup>
+</Project>

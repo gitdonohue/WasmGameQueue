@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TermFarm2.Data</RootNamespace>
+    <Description>Authoritative C# static balance data and live-ops overlays for TermFarm2.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Protocol\WasmGameQueue.Protocol.csproj" />
+  </ItemGroup>
+</Project>
