@@ -80,6 +80,132 @@ public sealed class QueueSequencer : IDisposable
         return result;
     }
 
+    /// <summary>
+    /// Returns all static data namespaces currently bound in the active session, sorted canonically in UTF-8 order.
+    /// Does not invoke guest WASM or mutate queue state.
+    /// </summary>
+    public IReadOnlyList<string> GetActiveStaticDataNamespaces() =>
+        _staticDataByNamespace.Keys.ToArray();
+
+    /// <summary>
+    /// Returns <see langword="true"/> if <paramref name="namespace"/> currently has one or more active static data bindings.
+    /// </summary>
+    public bool HasStaticDataNamespace(string @namespace)
+    {
+        ArgumentNullException.ThrowIfNull(@namespace);
+        return _staticDataByNamespace.TryGetValue(@namespace, out List<StaticDataBindingEntry>? chain) && chain.Count > 0;
+    }
+
+    /// <summary>
+    /// Returns the ordered active binding metadata chain (<c>ReplaceAll</c> base followed by any <c>Overlay</c> packs)
+    /// for <paramref name="namespace"/>, or an empty list if unbound.
+    /// </summary>
+    public IReadOnlyList<StaticDataBindingEntry> GetStaticDataBindings(string @namespace)
+    {
+        ArgumentNullException.ThrowIfNull(@namespace);
+        return _staticDataByNamespace.TryGetValue(@namespace, out List<StaticDataBindingEntry>? chain)
+            ? chain.ToArray()
+            : [];
+    }
+
+    /// <summary>
+    /// Resolves the ordered active <see cref="StaticDataPack"/> chain (with full <see cref="StructuredValue"/> payloads)
+    /// currently bound to <paramref name="namespace"/> from the configured <see cref="IArtifactStore"/>.
+    /// Returns <see langword="false"/> if the namespace is unbound or any bound digest cannot be resolved.
+    /// </summary>
+    public bool TryGetStaticDataPacks(string @namespace, out IReadOnlyList<StaticDataPack> packs)
+    {
+        ArgumentNullException.ThrowIfNull(@namespace);
+        if (!_staticDataByNamespace.TryGetValue(@namespace, out List<StaticDataBindingEntry>? chain) || chain.Count == 0)
+        {
+            packs = [];
+            return false;
+        }
+
+        var resolved = new StaticDataPack[chain.Count];
+        for (int i = 0; i < chain.Count; i++)
+        {
+            StaticDataBindingEntry entry = chain[i];
+            if (!_artifactStore.TryResolveStaticData(entry.ContentDigest, out StructuredValue payload, out _))
+            {
+                packs = [];
+                return false;
+            }
+
+            resolved[i] = new StaticDataPack(
+                entry.Namespace,
+                entry.SchemaVersion,
+                entry.ContentDigest,
+                entry.Mode,
+                payload);
+        }
+
+        packs = resolved;
+        return true;
+    }
+
+    /// <summary>
+    /// Returns the ordered active <see cref="StaticDataPack"/> chain currently bound to <paramref name="namespace"/>,
+    /// or an empty list if the namespace is unbound. Throws if a bound digest is missing from <see cref="IArtifactStore"/>.
+    /// </summary>
+    public IReadOnlyList<StaticDataPack> GetStaticDataPacks(string @namespace)
+    {
+        ArgumentNullException.ThrowIfNull(@namespace);
+        if (!_staticDataByNamespace.TryGetValue(@namespace, out List<StaticDataBindingEntry>? chain) || chain.Count == 0)
+        {
+            return [];
+        }
+
+        var resolved = new StaticDataPack[chain.Count];
+        for (int i = 0; i < chain.Count; i++)
+        {
+            StaticDataBindingEntry entry = chain[i];
+            if (!_artifactStore.TryResolveStaticData(entry.ContentDigest, out StructuredValue payload, out LifecycleFailure? failure))
+            {
+                throw new InvalidOperationException(
+                    $"Active static data binding '{entry.Namespace}' ({entry.ContentDigest}) could not be resolved: {failure?.Message}");
+            }
+
+            resolved[i] = new StaticDataPack(
+                entry.Namespace,
+                entry.SchemaVersion,
+                entry.ContentDigest,
+                entry.Mode,
+                payload);
+        }
+
+        return resolved;
+    }
+
+    /// <summary>
+    /// Resolves the most recently applied <see cref="StaticDataPack"/> for <paramref name="namespace"/>
+    /// (the base <c>ReplaceAll</c> pack, or the latest <c>Overlay</c> pack if overlays have been applied).
+    /// </summary>
+    public bool TryGetLatestStaticData(string @namespace, out StaticDataPack? pack)
+    {
+        ArgumentNullException.ThrowIfNull(@namespace);
+        if (!_staticDataByNamespace.TryGetValue(@namespace, out List<StaticDataBindingEntry>? chain) || chain.Count == 0)
+        {
+            pack = null;
+            return false;
+        }
+
+        StaticDataBindingEntry latest = chain[^1];
+        if (!_artifactStore.TryResolveStaticData(latest.ContentDigest, out StructuredValue payload, out _))
+        {
+            pack = null;
+            return false;
+        }
+
+        pack = new StaticDataPack(
+            latest.Namespace,
+            latest.SchemaVersion,
+            latest.ContentDigest,
+            latest.Mode,
+            payload);
+        return true;
+    }
+
     public IReadOnlyList<ResponseEnvelope> ProcessQueue(IEnumerable<CommandEnvelope> commands)
     {
         ArgumentNullException.ThrowIfNull(commands);

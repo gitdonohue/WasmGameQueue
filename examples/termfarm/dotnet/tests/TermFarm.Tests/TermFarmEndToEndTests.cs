@@ -21,6 +21,9 @@ public sealed class TermFarmEndToEndTests
         Assert.Single(catalog.LiveOpsOverlays);
         Assert.Equal("harvest-festival", catalog.LiveOpsOverlays[0].Id);
         Assert.Equal(DataLoadMode.Overlay, catalog.LiveOpsOverlays[0].Mode);
+        Assert.Equal(["termfarm.crops", "termfarm.economy"], catalog.GetNamespaces());
+        Assert.Equal(2, catalog.GetStaticDataPacks("termfarm.crops").Count);
+        Assert.Single(catalog.GetStaticDataPacks("termfarm.economy"));
     }
 
     [Fact]
@@ -115,10 +118,16 @@ public sealed class TermFarmEndToEndTests
             ev => ev.EventKind == "market.rotated");
 
         // 6. Apply Rust-authored Live-Ops Harvest Festival static data overlay mid-session (adds 🎃 pumpkin -> 14 crops!)
+        Assert.Equal(["termfarm.crops", "termfarm.economy"], session.GetActiveStaticDataNamespaces());
+        Assert.Single(session.GetActiveStaticDataPacks("termfarm.crops"));
+
         string overlayId = session.Catalog.LiveOpsOverlays[0].Id;
         Assert.True(session.ApplyLiveOpsOverlay(overlayId).Success);
         Assert.True(session.IsOverlayActive(overlayId));
         Assert.Equal(14u, session.CurrentFarm.CropCatalogSize);
+        Assert.Equal(2, session.GetActiveStaticDataPacks("termfarm.crops").Count);
+        Assert.True(session.TryGetLatestStaticData("termfarm.crops", out StaticDataPack? latestCropsPack));
+        Assert.Equal(DataLoadMode.Overlay, latestCropsPack!.Mode);
 
         // 7. Create WGQS Snapshot & run Authoritative Server Replay Validation!
         Sha256Digest snapDigest = session.CreateCheckpointSnapshot();

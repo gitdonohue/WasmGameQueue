@@ -54,6 +54,15 @@ public sealed class TermFarmSessionController : IDisposable
 
     public bool IsOverlayActive(string overlayId) => _activeOverlayIds.Contains(overlayId);
 
+    public IReadOnlyList<string> GetActiveStaticDataNamespaces() =>
+        _sequencer.GetActiveStaticDataNamespaces();
+
+    public IReadOnlyList<StaticDataPack> GetActiveStaticDataPacks(string @namespace) =>
+        _sequencer.GetStaticDataPacks(@namespace);
+
+    public bool TryGetLatestStaticData(string @namespace, out StaticDataPack? pack) =>
+        _sequencer.TryGetLatestStaticData(@namespace, out pack);
+
     public void StartNewSession(ulong seed, string sessionId = "termfarm-offline-01")
     {
         ResetSequencer();
@@ -61,13 +70,9 @@ public sealed class TermFarmSessionController : IDisposable
         Dispatch(0, new InitSessionCommand(sessionId, seed, ExecutionProfile.Default, StructuredValue.Empty));
         Dispatch(0, new LoadLogicCommand(Catalog.LogicDigest));
 
-        foreach (StaticDataPackArtifact pack in Catalog.BootstrapPacks)
+        foreach (LoadStaticDataCommand loadCmd in Catalog.Inner.CreateBootstrapStaticDataCommands())
         {
-            Dispatch(0, new LoadStaticDataCommand(
-                pack.Namespace,
-                pack.SchemaVersion,
-                pack.Digest,
-                pack.Mode));
+            Dispatch(0, loadCmd);
         }
 
         Dispatch(0, new DomainQueueCommand("farmer", "farm.inspect", StructuredValue.Empty));
