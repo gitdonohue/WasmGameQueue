@@ -38,8 +38,15 @@ public sealed class WasmtimeComponentSandboxFactory : IGameComponentSandboxFacto
             engine = new Engine(config);
             component = Component.FromBytes(engine, componentBytes);
 
-            // Zero-import linker: any component requesting WASI or host imports fails instantiation.
+            // Zero-function-import linker: define only the empty pure-types WIT interface instance
+            // (`wasm-game-queue:core/types@0.1.0`) emitted by `wit-component` for `use types.{...}`.
+            // Any component requesting WASI or host function imports fails instantiation.
             linker = new ComponentLinker(engine);
+            using (ComponentLinkerInstance root = linker.Root())
+            {
+                root.AddInstance("wasm-game-queue:core/types@0.1.0").Dispose();
+                root.AddInstance("wasm-game-queue:core/types").Dispose();
+            }
 
             store = new Store(engine);
             long maxMemoryBytes = (long)profile.MaxLinearMemoryPages * ExecutionProfile.WasmPageSizeBytes;

@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = [
+    "logic",
+    "componentize",
+]
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = "debuginfo"
+panic = "abort"

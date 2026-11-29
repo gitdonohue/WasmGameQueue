@@ -83,20 +83,10 @@ public static class WasmDeterministicValidator
                     }
                     break;
 
-                case 10 when isRootComponent: // Root Component Import section (world game-component permits ZERO host imports!)
+                case 10 when isRootComponent: // Root Component Import section (only pure type-only wasm-game-queue:core/types is permitted)
                 {
-                    int impOffset = 0;
-                    if (!TryReadLeb128U32(sectionPayload, ref impOffset, out uint importCount))
+                    if (!ValidateRootComponentImports(sectionPayload, out failure))
                     {
-                        failure = new LifecycleFailure("MalformedComponentBinary", "Invalid component import count.");
-                        return false;
-                    }
-                    if (importCount > 0)
-                    {
-                        string firstImportName = TryPeekComponentExternName(sectionPayload, ref impOffset) ?? "<unknown>";
-                        failure = new LifecycleFailure(
-                            "ForbiddenHostImport",
-                            $"Guest component declares {importCount} host import(s) (first: '{firstImportName}'); game-component world permits zero imports.");
                         return false;
                     }
                     break;
@@ -297,6 +287,45 @@ public static class WasmDeterministicValidator
         moduleName.StartsWith("wasi:", StringComparison.OrdinalIgnoreCase) ||
         moduleName.Equals("wasi_snapshot_preview1", StringComparison.OrdinalIgnoreCase) ||
         moduleName.Equals("wasi_unstable", StringComparison.OrdinalIgnoreCase);
+
+    private static bool ValidateRootComponentImports(ReadOnlySpan<byte> sectionPayload, out LifecycleFailure? failure)
+    {
+        int impOffset = 0;
+        if (!TryReadLeb128U32(sectionPayload, ref impOffset, out uint importCount))
+        {
+            failure = new LifecycleFailure("MalformedComponentBinary", "Invalid component import count.");
+            return false;
+        }
+
+        if (importCount == 0)
+        {
+            failure = null;
+            return true;
+        }
+
+        // wit-component emits a single pure type-only instance import for `use types.{...}`:
+        // `wasm-game-queue:core/types@0.1.0` (contains zero host functions). Any other import is forbidden.
+        if (importCount == 1)
+        {
+            string? importName = TryPeekComponentExternName(sectionPayload, ref impOffset);
+            if (importName is "wasm-game-queue:core/types@0.1.0" or "wasm-game-queue:core/types")
+            {
+                failure = null;
+                return true;
+            }
+
+            failure = new LifecycleFailure(
+                "ForbiddenHostImport",
+                $"Guest component declares forbidden host import '{importName ?? "<unknown>"}'; game-component world permits zero host function imports.");
+            return false;
+        }
+
+        string firstImportName = TryPeekComponentExternName(sectionPayload, ref impOffset) ?? "<unknown>";
+        failure = new LifecycleFailure(
+            "ForbiddenHostImport",
+            $"Guest component declares {importCount} host imports (first: '{firstImportName}'); game-component world permits zero host function imports.");
+        return false;
+    }
 
     private static string? TryPeekComponentExternName(ReadOnlySpan<byte> span, ref int offset)
     {

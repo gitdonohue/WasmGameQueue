@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>TermFarm.Client</RootNamespace>
+    <Description>Session controller, static data catalog, and replay validator for the TermFarm WasmGameQueue example.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Protocol\WasmGameQueue.Protocol.csproj" />
+    <ProjectReference Include="..\..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Runtime\WasmGameQueue.Runtime.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\..\artifacts\termfarm_logic.wasm" Link="termfarm_logic.wasm">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+</Project>

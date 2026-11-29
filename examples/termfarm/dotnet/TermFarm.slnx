@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/runtimes/">
+    <Project Path="../../../runtimes/dotnet/src/WasmGameQueue.Protocol/WasmGameQueue.Protocol.csproj" />
+    <Project Path="../../../runtimes/dotnet/src/WasmGameQueue.Runtime/WasmGameQueue.Runtime.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/TermFarm.Client/TermFarm.Client.csproj" />
+    <Project Path="src/TermFarm.App/TermFarm.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TermFarm.Tests/TermFarm.Tests.csproj" />
+  </Folder>
+</Solution>
