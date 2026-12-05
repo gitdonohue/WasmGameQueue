@@ -9,7 +9,7 @@ An end-to-end idle farming game built on **WasmGameQueue**, adapting the game me
 | Terminal UI on the Rust runtime | Rust + ratatui | `rust/` |
 | Terminal UI on the .NET runtime | C# + Termina | `dotnet/src/TermFarm.Cli` |
 | Desktop UI on the .NET runtime | C# + WinUI 3 | `dotnet/src/TermFarm.App` |
-| Web UI on the browser runtime ([play online](https://gitdonohue.github.io/WasmGameQueue/)) | Rust (`wasm-bindgen`) + JavaScript | `web/` |
+| Web UI on the browser runtime ([play online](https://gitdonohue.github.io/WasmGameQueue/termfarm/)) | Rust (`wasm-bindgen`) + JavaScript | `web/` |
 
 - **Guest Game Logic (`examples/termfarm/gamelogic/logic/`)**: Authored in **Rust** (`wasm32-unknown-unknown` + `wit-bindgen`) implementing [`wit/game-queue.wit`](../../wit/game-queue.wit) (`wasm-game-queue:core@0.1.0`) with zero ambient WASI or host function imports, compiled into [`artifacts/termfarm_logic.wasm`](artifacts/termfarm_logic.wasm). Computes all simulation rules, derived market/barn metrics, and deterministic domain event messages.
 - **Rust-Authored Static Data Packs (`examples/termfarm/gamelogic/data/`)**: All 13 `termfarm` crops (`wheat`, `carrot`, `corn`, `potato`, `tomato`, `strawberry`, `grape`, `watermelon`, `broccoli`, `avocado`, `mango`, `cantaloupe`, `lemon`), economy/plot/market parameters, and the **Harvest Festival** `DataLoadMode.Overlay` live-ops patch (adding `🎃 pumpkin` and seasonal prices) are authored in Rust and compiled by `gamelogic/packager/` into canonical binary `.wgqv` `StructuredValue` packs + [`artifacts/catalog.json`](artifacts/catalog.json). Neither the .NET nor the Rust host contains any game balance data. Both hosts load packs in-band via `LoadStaticData` queue commands with SHA-256 verification.

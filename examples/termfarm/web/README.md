@@ -20,4 +20,4 @@ node examples/termfarm/web/tests/smoke.mjs   # headless check of the built site
 
 ## GitHub Pages
 
-`.github/workflows/pages.yml` builds the site, runs the tests and deploys it on every push to `master` that touches the example or the runtimes. To turn it on, open the repository settings, go to **Pages > Build and deployment > Source** and choose **GitHub Actions**. The site is then served at `https://<owner>.github.io/WasmGameQueue/`.
+`.github/workflows/pages.yml` builds the site, runs the tests and deploys it on every push to `master` that touches the example or the runtimes. To turn it on, open the repository settings, go to **Pages > Build and deployment > Source** and choose **GitHub Actions**. The site is then served at `https://<owner>.github.io/WasmGameQueue/termfarm/`.

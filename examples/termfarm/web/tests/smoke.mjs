@@ -1,11 +1,13 @@
 // Node smoke test for the built site (run `build.ps1` first): plays a short session on the
 // WasmGameQueue web runtime and checks server validation and archive replay.
-//   node tests/smoke.mjs
+//   node tests/smoke.mjs [site-dir]   (default: dist)
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const dist = new URL('../dist/', import.meta.url);
+const dist = process.argv[2]
+  ? pathToFileURL(process.argv[2].replace(/[\\/]?$/, '/'))
+  : new URL('../dist/', import.meta.url);
 const { initSync, TermFarmWeb } = await import(new URL('pkg/termfarm_web.js', dist));
 initSync({ module: readFileSync(new URL('pkg/termfarm_web_bg.wasm', dist)) });
 

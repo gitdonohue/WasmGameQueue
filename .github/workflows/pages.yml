@@ -1,6 +1,7 @@
-# Builds the TermFarm web front-end (examples/termfarm/web) and publishes it to GitHub Pages.
+# Builds the web examples and publishes them to GitHub Pages: an index at the site root and one
+# folder per example (TermFarm at /termfarm/).
 # One-time setup: Settings > Pages > Build and deployment > Source: "GitHub Actions".
-name: Deploy TermFarm web to GitHub Pages
+name: Deploy web examples to GitHub Pages
 
 on:
   push:
@@ -10,6 +11,7 @@ on:
       - "runtimes/rust/**"
       - "runtimes/web/**"
       - "wit/**"
+      - ".github/pages/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -52,7 +54,9 @@ jobs:
 
       - name: Build the site
         shell: pwsh
-        run: ./examples/termfarm/web/build.ps1
+        run: |
+          ./examples/termfarm/web/build.ps1 -OutDir "$PWD/site/termfarm"
+          Copy-Item .github/pages/* site -Recurse
 
       - uses: actions/setup-node@v4
         with:
@@ -60,11 +64,11 @@ jobs:
 
       - name: Smoke test
         working-directory: examples/termfarm/web
-        run: node tests/smoke.mjs
+        run: node tests/smoke.mjs "$GITHUB_WORKSPACE/site/termfarm"
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: examples/termfarm/web/dist
+          path: site
 
   deploy:
     needs: build
