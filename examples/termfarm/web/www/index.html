@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TermFarm · WasmGameQueue</title>
+  <meta name="description" content="An idle farming game whose rules run as a WebAssembly component on the WasmGameQueue deterministic command queue, in your browser.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌾</text></svg>">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🌾</span>
+      <div>
+        <h1>TermFarm</h1>
+        <p class="tagline">Game logic in a WebAssembly component, driven by the <a href="https://github.com/gitdonohue/WasmGameQueue" target="_blank" rel="noopener">WasmGameQueue</a> runtime in your browser</p>
+      </div>
+    </div>
+    <div class="stats" id="stats"></div>
+  </header>
+
+  <section class="toolbar">
+    <div class="group">
+      <button id="clock-toggle" title="Pause or resume the live clock [Space]">⏸ Pause</button>
+      <button data-warp="60" title="Fast-forward one minute [M]">+1m</button>
+      <button data-warp="300" title="Fast-forward five minutes [W]">+5m</button>
+      <button id="warp-rotation" title="Fast-forward one market rotation [T]">+Rotation</button>
+    </div>
+    <div class="group">
+      <button id="validate" class="accent" title="Replay the command queue on a fresh server sequencer [V]">✔ Validate on server</button>
+      <button id="snapshot" title="Create a checkpoint snapshot [C]">📸 Snapshot</button>
+    </div>
+    <div class="group">
+      <button id="export" title="Download the session as a .wgqi archive">💾 Export</button>
+      <label class="button" title="Replay a .wgqi archive">📂 Import<input id="import" type="file" accept=".wgqi" hidden></label>
+      <button id="new-farm" class="danger" title="Start a new farm [X]">New farm</button>
+    </div>
+  </section>
+
+  <div id="notice" class="notice info" role="status">Loading the game logic component…</div>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="farm" aria-selected="true">Farm <kbd>F1</kbd></button>
+    <button role="tab" data-tab="inventory">Barn <kbd>F2</kbd></button>
+    <button role="tab" data-tab="market">Market <kbd>F3</kbd></button>
+    <button role="tab" data-tab="queue">Queue &amp; validation <kbd>F4</kbd></button>
+  </nav>
+
+  <main>
+    <section id="tab-farm" class="tab-panel">
+      <div class="panel-head">
+        <div class="seed-picker" id="seed-picker"></div>
+        <div class="group">
+          <button id="harvest-all" title="Harvest every ready plot [H]">🧺 Harvest all</button>
+          <button id="buy-plot" title="Buy another plot [N]">➕ Buy plot</button>
+        </div>
+      </div>
+      <p class="hint">Pick a seed, then click an empty plot to plant it [P plants in the first empty plot]. Click a ready plot to harvest it.</p>
+      <div class="plots" id="plots"></div>
+    </section>
+
+    <section id="tab-inventory" class="tab-panel" hidden>
+      <div class="columns">
+        <div>
+          <h2>Seeds</h2>
+          <div id="seeds" class="list"></div>
+        </div>
+        <div>
+          <div class="panel-head">
+            <h2>Barn</h2>
+            <button id="sell-all" title="Sell every crop in the barn [S]">💰 Sell all</button>
+          </div>
+          <div id="crops" class="list"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-market" class="tab-panel" hidden>
+      <div class="panel-head">
+        <p id="market-info" class="hint"></p>
+        <button id="rotate" title="Pay to rotate the market now [R]">🔄 Rotate now</button>
+      </div>
+      <div class="market" id="market"></div>
+      <h2>Live-ops overlays</h2>
+      <p class="hint">Static data packs published in the catalog, applied in-band with a <code>LoadStaticData</code> command [O].</p>
+      <div id="overlays" class="list"></div>
+    </section>
+
+    <section id="tab-queue" class="tab-panel" hidden>
+      <div id="validation" class="validation" hidden></div>
+      <dl class="facts" id="facts"></dl>
+      <h2>Command queue</h2>
+      <div class="table-wrap">
+        <table class="activity">
+          <thead><tr><th>#</th><th>Tick</th><th>Command</th><th>Status</th><th>Detail</th><th>Steps</th><th>Next event</th></tr></thead>
+          <tbody id="activity"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    Keys: <kbd>1</kbd>–<kbd>3</kbd> buy a seed (<kbd>Shift</kbd> ×5) · <kbd>[</kbd>/<kbd>]</kbd> pick seed · <kbd>P</kbd> plant · <kbd>H</kbd> harvest · <kbd>S</kbd> sell · <kbd>N</kbd> buy plot · <kbd>R</kbd> rotate · <kbd>Space</kbd> pause · <kbd>M</kbd>/<kbd>W</kbd>/<kbd>T</kbd> warp · <kbd>V</kbd> validate · <kbd>Tab</kbd> next tab.
+    Mechanics and balance from <a href="https://github.com/indium114/termfarm" target="_blank" rel="noopener">indium114/termfarm</a>. Your farm autosaves in this browser.
+  </footer>
+</body>
+</html>

@@ -1,0 +1,77 @@
+# Builds the TermFarm web front-end (examples/termfarm/web) and publishes it to GitHub Pages.
+# One-time setup: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+name: Deploy TermFarm web to GitHub Pages
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "examples/termfarm/**"
+      - "runtimes/rust/**"
+      - "runtimes/web/**"
+      - "wit/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (wasm32-unknown-unknown)
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            examples/termfarm/web
+            runtimes/web
+
+      - name: Install wasm-bindgen-cli (version from Cargo.lock)
+        working-directory: examples/termfarm/web
+        run: |
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          curl -sSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${version}/wasm-bindgen-${version}-x86_64-unknown-linux-musl.tar.gz" | tar -xz
+          echo "WASM_BINDGEN=$PWD/wasm-bindgen-${version}-x86_64-unknown-linux-musl/wasm-bindgen" >> "$GITHUB_ENV"
+
+      - name: Test the browser runtime
+        working-directory: runtimes/web
+        run: cargo test
+
+      - name: Build the site
+        shell: pwsh
+        run: ./examples/termfarm/web/build.ps1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Smoke test
+        working-directory: examples/termfarm/web
+        run: node tests/smoke.mjs
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: examples/termfarm/web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

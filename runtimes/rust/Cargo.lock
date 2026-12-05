@@ -890,6 +890,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wasm-game-queue-packager"
+version = "0.1.0"
+dependencies = [
+ "wasm-game-queue-protocol",
+ "wit-component 0.263.0",
+]
+
+[[package]]
 name = "wasm-game-queue-protocol"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,11 @@
+[package]
+name = "wasm-game-queue-web"
+version = "0.1.0"
+edition = "2024"
+description = "Browser WasmGameQueue host runtime: the Rust sequencer compiled to wasm32-unknown-unknown with a sandbox that runs game logic components on the browser's WebAssembly engine"
+
+[dependencies]
+wasm-game-queue-runtime = { path = "../rust/crates/runtime", default-features = false }
+wasm-game-queue-protocol = { path = "../rust/crates/protocol" }
+js-sys = "0.3"
+wasm-bindgen = "0.2"

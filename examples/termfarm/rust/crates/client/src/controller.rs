@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::rc::Rc;
+
+use web_time::Instant;
 
 use wasm_game_queue_runtime::protocol::{
     BundledArtifact, CommandEnvelope, ComponentDescriptor, ExecutionProfile, OutcomeStatus,
@@ -8,14 +10,19 @@ use wasm_game_queue_runtime::protocol::{
     WireCodec,
 };
 use wasm_game_queue_runtime::{
-    ArtifactCatalog, CatalogStaticDataPack, ContentAddressedArtifactStore, QueueSequencer,
-    QueueSequencerOptions, SequencerState, WasmtimeComponentSandboxFactory,
+    ArtifactCatalog, CatalogError, CatalogStaticDataPack, ContentAddressedArtifactStore, QueueSequencer,
+    GameComponentSandboxFactory, QueueSequencerOptions, SequencerState,
 };
+#[cfg(feature = "wasmtime")]
+use wasm_game_queue_runtime::WasmtimeComponentSandboxFactory;
 
 use crate::model::{Command, FarmHarvest, FarmPlant, FarmView, InventorySell, MarketBuy};
 use crate::models::{QueueActivityEntry, ServerValidationReport};
 
-type Sequencer = QueueSequencer<ContentAddressedArtifactStore, WasmtimeComponentSandboxFactory>;
+/// The sandbox the controller runs the game logic in: Wasmtime natively, the browser's engine on the web.
+pub type SharedSandboxFactory = Rc<dyn GameComponentSandboxFactory>;
+
+type Sequencer = QueueSequencer<ContentAddressedArtifactStore, SharedSandboxFactory>;
 
 pub const ACTOR_ID: &str = "farmer";
 pub const MAX_ARENA_NODES: u32 = 65_536;
@@ -69,6 +76,19 @@ impl TermFarmCatalog {
         Ok(Self {
             inner,
             artifacts_dir: dir,
+        })
+    }
+
+    /// Loads the catalog through etch_bytes(relative_path), for hosts without a file system.
+    pub fn load_with<F>(fetch_bytes: F) -> Result<Self, String>
+    where
+        F: FnMut(&str) -> Result<Vec<u8>, CatalogError>,
+    {
+        let inner = ArtifactCatalog::load(fetch_bytes, ArtifactCatalog::DEFAULT_MANIFEST_FILE, MAX_ARENA_NODES)
+            .map_err(|e| format!("Failed to load artifact catalog: {e}"))?;
+        Ok(Self {
+            inner,
+            artifacts_dir: PathBuf::new(),
         })
     }
 
@@ -136,7 +156,7 @@ impl TermFarmCatalog {
 /// and the Rust-built `termfarm` catalog artifacts. Contains zero game balance data or rules.
 pub struct SessionController {
     catalog: TermFarmCatalog,
-    sandbox_factory: WasmtimeComponentSandboxFactory,
+    sandbox_factory: SharedSandboxFactory,
     recorded_commands: Vec<CommandEnvelope>,
     recorded_responses: Vec<ResponseEnvelope>,
     activity_log: Vec<QueueActivityEntry>,
@@ -158,8 +178,13 @@ fn sequencer_options() -> QueueSequencerOptions {
 }
 
 impl SessionController {
+    /// Creates a controller running the game logic in the native Wasmtime sandbox.
+    #[cfg(feature = "wasmtime")]
     pub fn new(catalog: TermFarmCatalog) -> Self {
-        let sandbox_factory = WasmtimeComponentSandboxFactory::new();
+        Self::with_sandbox_factory(catalog, Rc::new(WasmtimeComponentSandboxFactory::new()))
+    }
+
+    pub fn with_sandbox_factory(catalog: TermFarmCatalog, sandbox_factory: SharedSandboxFactory) -> Self {
         let sequencer = Sequencer::new(
             catalog.create_trusted_artifact_store(),
             sandbox_factory.clone(),
@@ -181,6 +206,7 @@ impl SessionController {
         }
     }
 
+    #[cfg(feature = "wasmtime")]
     pub fn create_default() -> Result<Self, String> {
         Ok(Self::new(TermFarmCatalog::load_default()?))
     }

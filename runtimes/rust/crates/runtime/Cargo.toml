@@ -6,9 +6,15 @@ description = "Native Rust deterministic WasmGameQueue host runtime, Next-Event 
 
 [dependencies]
 wasm-game-queue-protocol = { path = "../protocol" }
-wasmtime = { version = "51.0.0", default-features = false, features = ["runtime", "cranelift", "component-model", "std", "wat"] }
+wasmtime = { version = "51.0.0", optional = true, default-features = false, features = ["runtime", "cranelift", "component-model", "std", "wat"] }
 serde_json = "1"
 thiserror = "2"
 
 [dev-dependencies]
 wat = "1"
+
+[features]
+# The native Wasmtime sandbox. Disable it to build the runtime for targets Wasmtime does not support
+# (such as wasm32-unknown-unknown in the browser) and plug in another GameComponentSandboxFactory.
+default = ["wasmtime"]
+wasmtime = ["dep:wasmtime"]
