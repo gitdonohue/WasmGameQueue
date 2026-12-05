@@ -1,4 +1,5 @@
 using TermFarm2.Logic;
+using M = TermFarm2.Logic.Model;
 using Types = GameComponentWorld.wit.Imports.wasmGameQueue.core.v0_1_0.ITypesImports;
 
 namespace GameComponentWorld.wit.Exports.wasmGameQueue.core.v0_1_0;
@@ -32,31 +33,18 @@ public sealed class GuestLogicExportsImpl : IGuestLogicExports
     {
         FarmSimulation sim = _sim;
         sim.CurrentTick = clock.tick;
-        var view = new ArenaView(pack.payload);
 
         switch (pack.@namespace)
         {
             case "termfarm.crops":
             {
+                if (!M.CropCatalog.TryDecode(pack.payload, out M.CropCatalog catalog, out M.ModelError error))
+                    return Fail("InvalidCropsPayload", error.Message);
+
                 if (pack.mode == Types.DataLoadMode.REPLACE_ALL) sim.Crops.Clear();
-
-                uint listIdx = view.GetField(0, "crops") ?? 0;
-                uint[]? items = view.Seq(listIdx);
-                if (items is null) return Fail("InvalidCropsPayload", "Expected sequence of crop records.");
-
-                foreach (uint item in items)
+                foreach (M.CropDef crop in catalog.Crops)
                 {
-                    string? id = view.FieldStr(item, "id");
-                    if (id is null) return Fail("InvalidCropRecord", "Crop missing 'id'.");
-                    string icon = view.FieldStr(item, "icon") ?? "🌱";
-                    if (view.FieldU64(item, "grow_time") is not { } growTime)
-                        return Fail("InvalidCropRecord", Msg.F($"Crop '{id}' missing 'grow_time'."));
-                    if (view.FieldU32(item, "base_buy_price") is not { } buy)
-                        return Fail("InvalidCropRecord", Msg.F($"Crop '{id}' missing 'base_buy_price'."));
-                    if (view.FieldU32(item, "base_sell_price") is not { } sell)
-                        return Fail("InvalidCropRecord", Msg.F($"Crop '{id}' missing 'base_sell_price'."));
-
-                    sim.Crops[id] = new CropDef(id, icon, growTime, buy, sell);
+                    sim.Crops[crop.Id] = new CropDef(crop.Id, crop.Icon ?? "🌱", crop.GrowTime, crop.BaseBuyPrice, crop.BaseSellPrice);
                 }
 
                 bool needsMarket = sim.Market.AvailableSeeds.Count == 0
@@ -67,21 +55,21 @@ public sealed class GuestLogicExportsImpl : IGuestLogicExports
 
             case "termfarm.economy":
             {
+                if (!M.EconomyConfig.TryDecode(pack.payload, out M.EconomyConfig config, out M.ModelError error))
+                    return Fail("InvalidEconomyPayload", error.Message);
+
                 if (pack.mode == Types.DataLoadMode.REPLACE_ALL) sim.Economy = new EconomyConfig();
                 EconomyConfig e = sim.Economy;
 
-                if (!view.IsEmpty)
-                {
-                    if (view.FieldU32(0, "starting_coins") is { } startingCoins) e.StartingCoins = startingCoins;
-                    if (view.FieldU32(0, "initial_plots") is { } initialPlots) e.InitialPlots = Math.Max(initialPlots, 1u);
-                    if (view.FieldF64(0, "base_plot_price") is { } basePlotPrice) e.BasePlotPrice = basePlotPrice;
-                    if (view.FieldF64(0, "plot_price_growth") is { } growth) e.PlotPriceGrowth = growth;
-                    if (view.FieldU64(0, "market_rotation_ticks") is { } rotation) e.MarketRotationTicks = Math.Max(rotation, 1UL);
-                    if (view.FieldU32(0, "market_max_items") is { } maxItems) e.MarketMaxItems = Math.Max(maxItems, 1u);
-                    if (view.FieldU32(0, "manual_rotate_cost") is { } rotateCost) e.ManualRotateCost = rotateCost;
-                    if (view.FieldF64(0, "min_modifier") is { } minMod) e.MinModifier = minMod;
-                    if (view.FieldF64(0, "max_modifier") is { } maxMod) e.MaxModifier = maxMod;
-                }
+                if (config.StartingCoins is { } startingCoins) e.StartingCoins = startingCoins;
+                if (config.InitialPlots is { } initialPlots) e.InitialPlots = Math.Max(initialPlots, 1u);
+                if (config.BasePlotPrice is { } basePlotPrice) e.BasePlotPrice = basePlotPrice;
+                if (config.PlotPriceGrowth is { } growth) e.PlotPriceGrowth = growth;
+                if (config.MarketRotationTicks is { } rotation) e.MarketRotationTicks = Math.Max(rotation, 1UL);
+                if (config.MarketMaxItems is { } maxItems) e.MarketMaxItems = Math.Max(maxItems, 1u);
+                if (config.ManualRotateCost is { } rotateCost) e.ManualRotateCost = rotateCost;
+                if (config.MinModifier is { } minMod) e.MinModifier = minMod;
+                if (config.MaxModifier is { } maxMod) e.MaxModifier = maxMod;
 
                 if (!sim.EconomyAppliedToGenesis && clock.tick == 0)
                 {
@@ -127,11 +115,11 @@ public sealed class GuestLogicExportsImpl : IGuestLogicExports
                 planted.MaturedNotified = true;
                 string icon = sim.Crops.TryGetValue(planted.CropId, out CropDef? c) ? c.Icon : "🌾";
                 string msg = Msg.F($"[Tick {tick}s] {icon} {planted.CropId} on Plot #{idx + 1} is ready to harvest!");
-                events.Add(new Types.DomainEvent("crop.matured", VTree.Map(
-                    ("crop_id", VTree.Str(planted.CropId)),
-                    ("icon", VTree.Str(icon)),
-                    ("message", VTree.Str(msg)),
-                    ("plot_index", VTree.U32((uint)idx))).ToStructuredValue()));
+                events.Add(Commands.Emit(new M.Event.CropMatured(new M.CropMatured(
+                    CropId: planted.CropId,
+                    Icon: icon,
+                    PlotIndex: (uint)idx,
+                    Message: msg))));
             }
         }
 
@@ -142,10 +130,11 @@ public sealed class GuestLogicExportsImpl : IGuestLogicExports
             {
                 sim.GenerateMarket(tick);
                 string msg = Msg.F($"[Tick {tick}s] Market rotated with new seeds and prices!");
-                events.Add(new Types.DomainEvent("market.rotated", VTree.Map(
-                    ("available_seeds", VTree.Seq(sim.Market.AvailableSeeds.Select(VTree.Str))),
-                    ("message", VTree.Str(msg)),
-                    ("tick", VTree.U64(tick))).ToStructuredValue()));
+                events.Add(Commands.Emit(new M.Event.MarketRotated(new M.MarketRotated(
+                    AvailableSeeds: [.. sim.Market.AvailableSeeds],
+                    Tick: tick,
+                    PaidCoins: null,
+                    Message: msg))));
             }
         }
 

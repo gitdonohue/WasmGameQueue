@@ -149,52 +149,52 @@ internal sealed class FarmSimulation
     private string CropIcon(string id, string fallback) =>
         Crops.TryGetValue(id, out CropDef? c) ? c.Icon : fallback;
 
-    public Types.StructuredValue BuildFarmView(ulong nowTick, string actionMessage)
+    public Model.FarmView BuildFarmView(ulong nowTick, string actionMessage)
     {
-        var plotTrees = new List<VTree>(Plots.Count);
+        var plots = new List<Model.PlotView>(Plots.Count);
         uint readyCount = 0, growingCount = 0;
 
         for (int idx = 0; idx < Plots.Count; idx++)
         {
             if (Plots[idx].Planted is { } p)
             {
-                string icon = CropIcon(p.CropId, "🌱");
-                ulong growTime = Numeric.SaturatingSub(p.ReadyAt, p.PlantedAt);
                 bool isReady = nowTick >= p.ReadyAt;
                 if (isReady) readyCount++; else growingCount++;
 
-                plotTrees.Add(VTree.Map(
-                    ("crop_id", VTree.Str(p.CropId)),
-                    ("grow_time", VTree.U64(growTime)),
-                    ("icon", VTree.Str(icon)),
-                    ("index", VTree.U32((uint)idx)),
-                    ("is_empty", VTree.Bool(false)),
-                    ("is_ready", VTree.Bool(isReady)),
-                    ("planted_at", VTree.U64(p.PlantedAt)),
-                    ("ready_at", VTree.U64(p.ReadyAt))));
+                plots.Add(new Model.PlotView(
+                    Index: (uint)idx,
+                    IsEmpty: false,
+                    IsReady: isReady,
+                    CropId: p.CropId,
+                    Icon: CropIcon(p.CropId, "🌱"),
+                    PlantedAt: p.PlantedAt,
+                    ReadyAt: p.ReadyAt,
+                    GrowTime: Numeric.SaturatingSub(p.ReadyAt, p.PlantedAt)));
             }
             else
             {
-                plotTrees.Add(VTree.Map(
-                    ("index", VTree.U32((uint)idx)),
-                    ("is_empty", VTree.Bool(true)),
-                    ("is_ready", VTree.Bool(false))));
+                plots.Add(new Model.PlotView(
+                    Index: (uint)idx,
+                    IsEmpty: true,
+                    IsReady: false,
+                    CropId: null,
+                    Icon: null,
+                    PlantedAt: null,
+                    ReadyAt: null,
+                    GrowTime: null));
             }
         }
 
-        var seedTrees = new List<VTree>();
+        var seeds = new List<Model.SeedStackView>();
         uint totalSeeds = 0;
         foreach ((string id, uint qty) in SeedInventory)
         {
             if (qty == 0) continue;
             totalSeeds += qty;
-            seedTrees.Add(VTree.Map(
-                ("amount", VTree.U32(qty)),
-                ("icon", VTree.Str(CropIcon(id, "🌱"))),
-                ("id", VTree.Str(id))));
+            seeds.Add(new Model.SeedStackView(Id: id, Icon: CropIcon(id, "🌱"), Amount: qty));
         }
 
-        var cropTrees = new List<VTree>();
+        var crops = new List<Model.CropStackView>();
         uint totalCrops = 0, totalBarnValue = 0;
         foreach ((string id, uint qty) in CropInventory)
         {
@@ -203,37 +203,34 @@ internal sealed class FarmSimulation
             uint sell = SellPrice(id) ?? 0;
             uint totalValue = Numeric.SaturatingMul(sell, qty);
             totalBarnValue = Numeric.SaturatingAdd(totalBarnValue, totalValue);
-            cropTrees.Add(VTree.Map(
-                ("amount", VTree.U32(qty)),
-                ("icon", VTree.Str(CropIcon(id, "🌾"))),
-                ("id", VTree.Str(id)),
-                ("total_sell_value", VTree.U32(totalValue)),
-                ("unit_sell_price", VTree.U32(sell))));
+            crops.Add(new Model.CropStackView(
+                Id: id,
+                Icon: CropIcon(id, "🌾"),
+                Amount: qty,
+                UnitSellPrice: sell,
+                TotalSellValue: totalValue));
         }
 
-        var marketTrees = new List<VTree>();
+        var listings = new List<Model.MarketListingView>();
         foreach (string seedId in Market.AvailableSeeds)
         {
             if (!Crops.TryGetValue(seedId, out CropDef? crop)) continue;
             double modifier = Modifier(seedId);
             uint buy = BuyPrice(seedId) ?? crop.BaseBuyPrice;
             uint sell = SellPrice(seedId) ?? crop.BaseSellPrice;
-            int profit = (int)Math.Clamp((long)sell - buy, int.MinValue, int.MaxValue);
-            int trendPercent = Numeric.RoundToI32((modifier - 1.0) * 100.0);
-            bool isModified = buy != crop.BaseBuyPrice || sell != crop.BaseSellPrice;
 
-            marketTrees.Add(VTree.Map(
-                ("base_buy_price", VTree.U32(crop.BaseBuyPrice)),
-                ("base_sell_price", VTree.U32(crop.BaseSellPrice)),
-                ("buy_price", VTree.U32(buy)),
-                ("grow_time", VTree.U64(crop.GrowTime)),
-                ("icon", VTree.Str(crop.Icon)),
-                ("id", VTree.Str(crop.Id)),
-                ("is_modified", VTree.Bool(isModified)),
-                ("modifier", VTree.F64(modifier)),
-                ("profit_per_seed", VTree.S32(profit)),
-                ("sell_price", VTree.U32(sell)),
-                ("trend_percent", VTree.S32(trendPercent))));
+            listings.Add(new Model.MarketListingView(
+                Id: crop.Id,
+                Icon: crop.Icon,
+                BaseBuyPrice: crop.BaseBuyPrice,
+                BaseSellPrice: crop.BaseSellPrice,
+                BuyPrice: buy,
+                SellPrice: sell,
+                GrowTime: crop.GrowTime,
+                Modifier: modifier,
+                ProfitPerSeed: (int)Math.Clamp((long)sell - buy, int.MinValue, int.MaxValue),
+                TrendPercent: Numeric.RoundToI32((modifier - 1.0) * 100.0),
+                IsModified: buy != crop.BaseBuyPrice || sell != crop.BaseSellPrice));
         }
 
         ulong nextRotationTick = Crops.Count > 0 && Economy.MarketRotationTicks > 0
@@ -242,30 +239,30 @@ internal sealed class FarmSimulation
         uint nextPlotPrice = NextPlotPrice();
         double marketTrend = MarketTrend();
 
-        return VTree.Map(
-            ("action_message", VTree.Str(actionMessage)),
-            ("can_buy_plot", VTree.Bool(Coins >= nextPlotPrice)),
-            ("can_rotate_market", VTree.Bool(Coins >= Economy.ManualRotateCost)),
-            ("coins", VTree.U32(Coins)),
-            ("crop_catalog_size", VTree.U32((uint)Crops.Count)),
-            ("crops", VTree.Seq(cropTrees)),
-            ("growing_crops", VTree.U32(growingCount)),
-            ("manual_rotate_cost", VTree.U32(Economy.ManualRotateCost)),
-            ("market_listings", VTree.Seq(marketTrees)),
-            ("market_rotation_ticks", VTree.U64(Economy.MarketRotationTicks)),
-            ("market_trend", VTree.F64(marketTrend)),
-            ("market_trend_percent", VTree.S32(Numeric.RoundToI32(marketTrend * 100.0))),
-            ("next_market_rotation_tick", VTree.U64(nextRotationTick)),
-            ("next_plot_price", VTree.U32(nextPlotPrice)),
-            ("plot_price_growth", VTree.F64(Economy.PlotPriceGrowth)),
-            ("plots", VTree.Seq(plotTrees)),
-            ("ready_to_harvest", VTree.U32(readyCount)),
-            ("seeds", VTree.Seq(seedTrees)),
-            ("tick", VTree.U64(nowTick)),
-            ("total_barn_value", VTree.U32(totalBarnValue)),
-            ("total_crops", VTree.U32(totalCrops)),
-            ("total_plots", VTree.U32((uint)Plots.Count)),
-            ("total_seeds", VTree.U32(totalSeeds))).ToStructuredValue();
+        return new Model.FarmView(
+            Tick: nowTick,
+            Coins: Coins,
+            TotalPlots: (uint)Plots.Count,
+            ReadyToHarvest: readyCount,
+            GrowingCrops: growingCount,
+            TotalSeeds: totalSeeds,
+            TotalCrops: totalCrops,
+            TotalBarnValue: totalBarnValue,
+            NextPlotPrice: nextPlotPrice,
+            PlotPriceGrowth: Economy.PlotPriceGrowth,
+            CanBuyPlot: Coins >= nextPlotPrice,
+            ManualRotateCost: Economy.ManualRotateCost,
+            CanRotateMarket: Coins >= Economy.ManualRotateCost,
+            CropCatalogSize: (uint)Crops.Count,
+            MarketTrend: marketTrend,
+            MarketTrendPercent: Numeric.RoundToI32(marketTrend * 100.0),
+            MarketRotationTicks: Economy.MarketRotationTicks,
+            NextMarketRotationTick: nextRotationTick,
+            ActionMessage: actionMessage,
+            Plots: plots,
+            Seeds: seeds,
+            Crops: crops,
+            MarketListings: listings);
     }
 
     /// <summary>Canonical persisted state; also the input of the state hash.</summary>

@@ -1,4 +1,5 @@
 using GameComponentWorld;
+using TermFarm2.Logic.Model;
 using Types = GameComponentWorld.wit.Imports.wasmGameQueue.core.v0_1_0.ITypesImports;
 
 namespace TermFarm2.Logic;
@@ -10,61 +11,50 @@ internal static class Commands
     private static CommandResult Reject(string code, string message) =>
         CommandResult.Err(new Types.DomainRejection(code, message, VTree.Empty()));
 
-    private static Types.DomainEvent Event(string kind, VTree payload) =>
-        new(kind, payload.ToStructuredValue());
-
     public static CommandResult Apply(FarmSimulation sim, Types.DomainCommand cmd)
     {
-        ulong now = cmd.clock.tick;
-        var view = new ArenaView(cmd.payload);
-        var events = new List<Types.DomainEvent>();
-        string actionMessage;
-        CommandResult? rejection;
-
-        switch (cmd.commandKind)
+        if (!Command.TryDecode(cmd.commandKind, cmd.payload, out Command command, out ModelError error))
         {
-            case "farm.inspect":
-                sim.CurrentTick = now;
-                actionMessage = "";
-                rejection = null;
-                break;
-            case "market.buy":
-                rejection = Buy(sim, view, now, events, out actionMessage);
-                break;
-            case "market.rotate":
-                rejection = Rotate(sim, now, events, out actionMessage);
-                break;
-            case "farm.plant":
-                rejection = Plant(sim, view, now, events, out actionMessage);
-                break;
-            case "farm.harvest":
-                rejection = Harvest(sim, view, now, events, out actionMessage);
-                break;
-            case "inventory.sell":
-                rejection = Sell(sim, view, now, events, out actionMessage);
-                break;
-            case "farm.buy-plot":
-                rejection = BuyPlot(sim, now, events, out actionMessage);
-                break;
-            default:
-                return Reject("UnknownCommand", Msg.F($"Unknown command '{cmd.commandKind}'."));
+            return error.UnknownKind
+                ? Reject("UnknownCommand", Msg.F($"Unknown command '{cmd.commandKind}'."))
+                : Reject("InvalidPayload", error.Message);
         }
+
+        ulong now = cmd.clock.tick;
+        var events = new List<Types.DomainEvent>();
+        string actionMessage = "";
+        CommandResult? rejection = command switch
+        {
+            Command.FarmInspect => Inspect(sim, now),
+            Command.MarketBuy(var buy) => Buy(sim, buy, now, events, out actionMessage),
+            Command.MarketRotate => Rotate(sim, now, events, out actionMessage),
+            Command.FarmPlant(var plant) => Plant(sim, plant, now, events, out actionMessage),
+            Command.FarmHarvest(var harvest) => Harvest(sim, harvest, now, events, out actionMessage),
+            Command.InventorySell(var sell) => Sell(sim, sell, now, events, out actionMessage),
+            Command.FarmBuyPlot => BuyPlot(sim, now, events, out actionMessage),
+            _ => Reject("UnknownCommand", Msg.F($"Unknown command '{cmd.commandKind}'.")),
+        };
 
         if (rejection is { } rejected) return rejected;
 
         return CommandResult.Ok(new Types.CommandOutcome(
-            sim.BuildFarmView(now, actionMessage),
+            sim.BuildFarmView(now, actionMessage).ToStructuredValue(),
             events,
             sim.ComputeSchedule(now)));
     }
 
+    private static CommandResult? Inspect(FarmSimulation sim, ulong now)
+    {
+        sim.CurrentTick = now;
+        return null;
+    }
+
     private static CommandResult? Buy(
-        FarmSimulation sim, ArenaView view, ulong now, List<Types.DomainEvent> events, out string message)
+        FarmSimulation sim, MarketBuy buy, ulong now, List<Types.DomainEvent> events, out string message)
     {
         message = "";
-        if (view.IsEmpty) return Reject("InvalidPayload", "Missing market.buy payload.");
-        if (view.FieldStr(0, "seed_id") is not { } seedId) return Reject("MissingSeedId", "Missing 'seed_id' field.");
-        uint amount = view.FieldU32(0, "amount") ?? 1;
+        string seedId = buy.SeedId;
+        uint amount = buy.Amount ?? 1;
 
         if (amount == 0) return Reject("InvalidAmount", "Amount must be greater than 0.");
         if (!sim.Crops.TryGetValue(seedId, out CropDef? crop)) return Reject("UnknownSeed", Msg.F($"Unknown seed: {seedId}"));
@@ -84,13 +74,13 @@ internal static class Commands
         sim.EconomyAppliedToGenesis = true;
 
         message = Msg.F($"Bought {amount}x {crop.Icon} {seedId} seeds for {totalPrice} coins.");
-        events.Add(Event("seed.bought", VTree.Map(
-            ("amount", VTree.U32(amount)),
-            ("icon", VTree.Str(crop.Icon)),
-            ("message", VTree.Str(message)),
-            ("seed_id", VTree.Str(seedId)),
-            ("total_price", VTree.U32(totalPrice)),
-            ("unit_price", VTree.U32(unitPrice)))));
+        events.Add(Emit(new Event.SeedBought(new SeedBought(
+            SeedId: seedId,
+            Icon: crop.Icon,
+            Amount: amount,
+            UnitPrice: unitPrice,
+            TotalPrice: totalPrice,
+            Message: message))));
         return null;
     }
 
@@ -108,21 +98,19 @@ internal static class Commands
         sim.GenerateMarket(now);
 
         message = Msg.F($"Market rotated for {cost} coins with fresh seeds and prices!");
-        events.Add(Event("market.rotated", VTree.Map(
-            ("available_seeds", VTree.Seq(sim.Market.AvailableSeeds.Select(VTree.Str))),
-            ("message", VTree.Str(message)),
-            ("paid_coins", VTree.U32(cost)),
-            ("tick", VTree.U64(now)))));
+        events.Add(Emit(new Event.MarketRotated(new MarketRotated(
+            AvailableSeeds: [.. sim.Market.AvailableSeeds],
+            Tick: now,
+            PaidCoins: cost,
+            Message: message))));
         return null;
     }
 
     private static CommandResult? Plant(
-        FarmSimulation sim, ArenaView view, ulong now, List<Types.DomainEvent> events, out string message)
+        FarmSimulation sim, FarmPlant plant, ulong now, List<Types.DomainEvent> events, out string message)
     {
         message = "";
-        if (view.IsEmpty) return Reject("InvalidPayload", "Missing farm.plant payload.");
-        if (view.FieldStr(0, "seed_id") is not { } seedId) return Reject("MissingSeedId", "Missing 'seed_id' field.");
-        uint? requestedPlot = view.FieldU32(0, "plot_index");
+        string seedId = plant.SeedId;
 
         if (!sim.Crops.TryGetValue(seedId, out CropDef? crop)) return Reject("UnknownSeed", Msg.F($"Unknown seed: {seedId}"));
 
@@ -130,7 +118,7 @@ internal static class Commands
         if (owned == 0) return Reject("NoSeedsOwned", Msg.F($"You don't have any {seedId} seeds."));
 
         int plotIdx;
-        if (requestedPlot is { } idx)
+        if (plant.PlotIndex is { } idx)
         {
             if (idx >= sim.Plots.Count) return Reject("InvalidPlotIndex", "Plot index out of range.");
             if (sim.Plots[(int)idx].Planted is not null) return Reject("PlotOccupied", "Selected plot is already occupied.");
@@ -158,20 +146,19 @@ internal static class Commands
         sim.EconomyAppliedToGenesis = true;
 
         message = Msg.F($"Planted {crop.Icon} {seedId} on Plot #{plotIdx + 1}.");
-        events.Add(Event("crop.planted", VTree.Map(
-            ("icon", VTree.Str(crop.Icon)),
-            ("message", VTree.Str(message)),
-            ("plot_index", VTree.U32((uint)plotIdx)),
-            ("ready_at", VTree.U64(readyAt)),
-            ("seed_id", VTree.Str(seedId)))));
+        events.Add(Emit(new Event.CropPlanted(new CropPlanted(
+            SeedId: seedId,
+            Icon: crop.Icon,
+            PlotIndex: (uint)plotIdx,
+            ReadyAt: readyAt,
+            Message: message))));
         return null;
     }
 
     private static CommandResult? Harvest(
-        FarmSimulation sim, ArenaView view, ulong now, List<Types.DomainEvent> events, out string message)
+        FarmSimulation sim, FarmHarvest harvest, ulong now, List<Types.DomainEvent> events, out string message)
     {
         message = "";
-        uint? requestedPlot = view.IsEmpty ? null : view.FieldU32(0, "plot_index");
         var harvested = new SortedDictionary<string, uint>(StringComparer.Ordinal);
 
         void Collect(string cropId)
@@ -180,7 +167,7 @@ internal static class Commands
             harvested[cropId] = (harvested.TryGetValue(cropId, out uint h) ? h : 0) + 1;
         }
 
-        if (requestedPlot is { } idx)
+        if (harvest.PlotIndex is { } idx)
         {
             if (idx >= sim.Plots.Count) return Reject("InvalidPlotIndex", "Plot index out of range.");
             if (sim.Plots[(int)idx].Planted is not { } p) return Reject("PlotEmpty", "Plot has no planted crop.");
@@ -211,11 +198,11 @@ internal static class Commands
             string icon = sim.Crops.TryGetValue(cid, out CropDef? c) ? c.Icon : "🌾";
             string part = Msg.F($"+{qty} {icon} {cid}");
             parts.Add(part);
-            events.Add(Event("crop.harvested", VTree.Map(
-                ("amount", VTree.U32(qty)),
-                ("crop_id", VTree.Str(cid)),
-                ("icon", VTree.Str(icon)),
-                ("message", VTree.Str(part)))));
+            events.Add(Emit(new Event.CropHarvested(new CropHarvested(
+                CropId: cid,
+                Icon: icon,
+                Amount: qty,
+                Message: part))));
         }
 
         string joined = string.Join(", ", parts);
@@ -224,11 +211,10 @@ internal static class Commands
     }
 
     private static CommandResult? Sell(
-        FarmSimulation sim, ArenaView view, ulong now, List<Types.DomainEvent> events, out string message)
+        FarmSimulation sim, InventorySell sell, ulong now, List<Types.DomainEvent> events, out string message)
     {
         message = "";
-        string? targetCrop = view.IsEmpty ? null : view.FieldStr(0, "crop_id");
-        uint requestedAmount = view.IsEmpty ? 0 : view.FieldU32(0, "amount") ?? 0;
+        uint requestedAmount = sell.Amount ?? 0;
         uint soldItems = 0, soldCoins = 0;
 
         void RecordSale(string cid, uint qty, uint unit, uint earned)
@@ -236,15 +222,15 @@ internal static class Commands
             sim.Coins = Numeric.SaturatingAdd(sim.Coins, earned);
             soldItems = Numeric.SaturatingAdd(soldItems, qty);
             soldCoins = Numeric.SaturatingAdd(soldCoins, earned);
-            events.Add(Event("crop.sold", VTree.Map(
-                ("amount", VTree.U32(qty)),
-                ("crop_id", VTree.Str(cid)),
-                ("message", VTree.Str(Msg.F($"Sold {qty}x {cid} for {earned} coins."))),
-                ("total_coins", VTree.U32(earned)),
-                ("unit_price", VTree.U32(unit)))));
+            events.Add(Emit(new Event.CropSold(new CropSold(
+                CropId: cid,
+                Amount: qty,
+                UnitPrice: unit,
+                TotalCoins: earned,
+                Message: Msg.F($"Sold {qty}x {cid} for {earned} coins.")))));
         }
 
-        if (targetCrop is { } crop)
+        if (sell.CropId is { } crop)
         {
             uint owned = sim.CropInventory.TryGetValue(crop, out uint o) ? o : 0;
             if (owned == 0) return Reject("NoCropsToSell", Msg.F($"You have no '{crop}' to sell."));
@@ -288,11 +274,12 @@ internal static class Commands
         sim.EconomyAppliedToGenesis = true;
 
         message = Msg.F($"Purchased Plot #{sim.Plots.Count} for {price} coins!");
-        events.Add(Event("plot.purchased", VTree.Map(
-            ("message", VTree.Str(message)),
-            ("paid_coins", VTree.U32(price)),
-            ("total_plots", VTree.U32((uint)sim.Plots.Count)))));
+        events.Add(Emit(new Event.PlotPurchased(new PlotPurchased(
+            PaidCoins: price,
+            TotalPlots: (uint)sim.Plots.Count,
+            Message: message))));
         return null;
     }
-}
 
+    public static Types.DomainEvent Emit(Event ev) => new(ev.Kind, ev.ToPayload());
+}

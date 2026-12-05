@@ -1,0 +1,14 @@
+wit-model-gen <model.wit> [options]
+
+Generates typed structured-value codecs from the records and variants of a WIT interface.
+
+Options:
+  --interface <name>          Interface to read (default: the first one in the file)
+  --rust <out.rs>             Write Rust codecs
+  --rust-protocol <path>      Module exporting StructuredValue and ValueTree
+                              (default: wasm_game_queue_protocol)
+  --csharp-guest <out.cs>     Write C# codecs for a guest component (WasmGameQueue.Guest)
+  --guest-namespace <ns>      Namespace of the guest codecs
+  --csharp-host <out.cs>      Write C# codecs for .NET hosts (WasmGameQueue.Protocol)
+  --host-namespace <ns>       Namespace of the host codecs
+  --check                     Fail if a generated file differs instead of writing it

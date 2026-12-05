@@ -227,7 +227,7 @@ fn draw_plot_card(frame: &mut Frame, area: Rect, plot: &PlotView, now: u64, sele
     frame.render_widget(
         Paragraph::new(format!(
             "{} {}",
-            plot.icon,
+            plot.icon.as_deref().unwrap_or_default(),
             plot.crop_id.as_deref().unwrap_or("?")
         ))
         .style(Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),

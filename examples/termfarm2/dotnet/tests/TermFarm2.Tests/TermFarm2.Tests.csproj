@@ -9,6 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\TermFarm2.Client\TermFarm2.Client.csproj" />
     <ProjectReference Include="..\..\src\TermFarm2.Cli\TermFarm2.Cli.csproj" />
+    <Using Include="TermFarm2.Model" />
   </ItemGroup>
 
   <ItemGroup>

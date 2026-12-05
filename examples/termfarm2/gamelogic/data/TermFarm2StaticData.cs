@@ -1,36 +1,15 @@
+using TermFarm2.Model;
 using WasmGameQueue.Packager;
 using WasmGameQueue.Protocol;
 
 namespace TermFarm2.Data;
 
-[StructuredValueRecord]
-public sealed partial record CropDefinition(
-    string Id,
-    string Icon,
-    [StructuredField("grow_time")] ulong GrowTimeSeconds,
-    uint BaseBuyPrice,
-    uint BaseSellPrice);
-
-[StructuredValueRecord]
-public sealed partial record EconomyDefinition(
-    uint StartingCoins,
-    uint InitialPlots,
-    double BasePlotPrice,
-    double PlotPriceGrowth,
-    ulong MarketRotationTicks,
-    uint MarketMaxItems,
-    uint ManualRotateCost,
-    double MinModifier,
-    double MaxModifier);
-
-/// <summary>Payload of a <c>termfarm.crops</c> pack.</summary>
-[StructuredValueRecord]
-public sealed partial record CropCatalog(IReadOnlyList<CropDefinition> Crops);
-
 /// <summary>
 /// Authoritative C# game balance data matching <c>indium114/termfarm</c>
 /// (<c>crops.rs</c>, <c>market.rs</c>, <c>plot_pricing.rs</c>, <c>init_cmd.rs</c>).
 /// Produces canonical <c>WGQ-VAL</c> packs bit-identical to the Rust <c>termfarm-data</c> crate.
+/// The pack payloads are the <see cref="CropCatalog"/> and <see cref="EconomyConfig"/> records
+/// generated from <c>model/termfarm2.wit</c>.
 /// </summary>
 public static class TermFarm2StaticData
 {
@@ -38,7 +17,7 @@ public static class TermFarm2StaticData
     public const string CropsNamespace = "termfarm.crops";
     public const string EconomyNamespace = "termfarm.economy";
 
-    public static IReadOnlyList<CropDefinition> BaseCrops { get; } =
+    public static IReadOnlyList<CropDef> BaseCrops { get; } =
     [
         new("wheat",      "🌾", 60 * 5,  5,  8),
         new("carrot",     "🥕", 60 * 8,  8,  13),
@@ -55,7 +34,7 @@ public static class TermFarm2StaticData
         new("lemon",      "🍋", 60 * 8,  10, 12),
     ];
 
-    public static EconomyDefinition BaseEconomy { get; } = new(
+    public static EconomyConfig BaseEconomy { get; } = new(
         StartingCoins: 150,
         InitialPlots: 3,
         BasePlotPrice: 100.0,
@@ -66,7 +45,7 @@ public static class TermFarm2StaticData
         MinModifier: 0.7,
         MaxModifier: 1.3);
 
-    public static IReadOnlyList<CropDefinition> HarvestFestivalOverlayCrops { get; } =
+    public static IReadOnlyList<CropDef> HarvestFestivalOverlayCrops { get; } =
     [
         new("pumpkin",    "🎃", 60 * 6,  12, 28),
         new("strawberry", "🍓", 60 * 10, 20, 42),

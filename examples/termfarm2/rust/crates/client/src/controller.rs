@@ -5,14 +5,15 @@ use std::time::Instant;
 use wasm_game_queue_runtime::protocol::{
     BundledArtifact, CommandEnvelope, ComponentDescriptor, ExecutionProfile, OutcomeStatus,
     QueueCommandPayload, ResponseEnvelope, ResponsePayload, Sha256Digest, StructuredValue,
-    ValueTree, WireCodec,
+    WireCodec,
 };
 use wasm_game_queue_runtime::{
     ArtifactCatalog, CatalogStaticDataPack, ContentAddressedArtifactStore, QueueSequencer,
     QueueSequencerOptions, SequencerState, WasmtimeComponentSandboxFactory,
 };
 
-use crate::models::{FarmView, QueueActivityEntry, ServerValidationReport};
+use crate::model::{Command, FarmHarvest, FarmPlant, FarmView, InventorySell, MarketBuy};
+use crate::models::{QueueActivityEntry, ServerValidationReport};
 
 type Sequencer = QueueSequencer<ContentAddressedArtifactStore, WasmtimeComponentSandboxFactory>;
 
@@ -283,48 +284,31 @@ impl SessionController {
     }
 
     pub fn buy_seed(&mut self, seed_id: &str, amount: u32) -> (bool, String) {
-        let payload = ValueTree::map(vec![
-            ("amount", ValueTree::u32(amount)),
-            ("seed_id", ValueTree::str(seed_id)),
-        ])
-        .build();
-        self.domain("market.buy", payload)
+        self.domain(MarketBuy { seed_id: seed_id.to_string(), amount: Some(amount) }.into())
     }
 
     pub fn plant_seed(&mut self, seed_id: &str, plot_index: Option<u32>) -> (bool, String) {
-        let mut entries = vec![("seed_id", ValueTree::str(seed_id))];
-        if let Some(idx) = plot_index {
-            entries.push(("plot_index", ValueTree::u32(idx)));
-        }
-        self.domain("farm.plant", ValueTree::map(entries).build())
+        self.domain(FarmPlant { seed_id: seed_id.to_string(), plot_index }.into())
     }
 
     pub fn harvest(&mut self, plot_index: Option<u32>) -> (bool, String) {
-        let payload = match plot_index {
-            Some(idx) => ValueTree::map(vec![("plot_index", ValueTree::u32(idx))]).build(),
-            None => StructuredValue::empty(),
-        };
-        self.domain("farm.harvest", payload)
+        self.domain(FarmHarvest { plot_index }.into())
     }
 
     pub fn sell_crops(&mut self, crop_id: Option<&str>, amount: u32) -> (bool, String) {
-        let payload = match crop_id {
-            Some(id) => ValueTree::map(vec![
-                ("amount", ValueTree::u32(amount)),
-                ("crop_id", ValueTree::str(id)),
-            ])
-            .build(),
-            None => StructuredValue::empty(),
+        let sell = match crop_id {
+            Some(id) => InventorySell { crop_id: Some(id.to_string()), amount: Some(amount) },
+            None => InventorySell::default(),
         };
-        self.domain("inventory.sell", payload)
+        self.domain(sell.into())
     }
 
     pub fn buy_plot(&mut self) -> (bool, String) {
-        self.domain("farm.buy-plot", StructuredValue::empty())
+        self.domain(Command::FarmBuyPlot)
     }
 
     pub fn rotate_market_now(&mut self) -> (bool, String) {
-        self.domain("market.rotate", StructuredValue::empty())
+        self.domain(Command::MarketRotate)
     }
 
     /// Applies a catalog-published live-ops `LoadStaticData` overlay pack in-band.
@@ -531,12 +515,12 @@ impl SessionController {
     }
 
     fn inspect(&mut self, tick: u64) {
-        self.dispatch(tick, domain_command("farm.inspect", StructuredValue::empty()));
+        self.dispatch(tick, domain_command(&Command::FarmInspect));
     }
 
-    fn domain(&mut self, kind: &str, payload: StructuredValue) -> (bool, String) {
+    fn domain(&mut self, command: Command) -> (bool, String) {
         let tick = self.display_tick;
-        let resp = self.dispatch(tick, domain_command(kind, payload));
+        let resp = self.dispatch(tick, domain_command(&command));
         self.summarize_domain_outcome(&resp)
     }
 
@@ -555,7 +539,9 @@ impl SessionController {
 
         if response.status == OutcomeStatus::Applied {
             if let ResponsePayload::DomainApplied { response: view, .. } = &response.payload {
-                self.current_farm = FarmView::decode(view);
+                self.current_farm = FarmView::decode(view).unwrap_or_else(|err| {
+                    panic!("the guest returned a farm view that does not match model/termfarm2.wit: {err}")
+                });
             }
         }
 
@@ -596,11 +582,11 @@ impl SessionController {
     }
 }
 
-fn domain_command(kind: &str, payload: StructuredValue) -> QueueCommandPayload {
+fn domain_command(command: &Command) -> QueueCommandPayload {
     QueueCommandPayload::DomainCommand {
         actor_id: Some(ACTOR_ID.to_string()),
-        command_kind: kind.to_string(),
-        payload,
+        command_kind: command.kind().to_string(),
+        payload: command.payload(),
     }
 }
 

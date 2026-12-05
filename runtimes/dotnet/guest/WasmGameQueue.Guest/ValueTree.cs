@@ -8,6 +8,7 @@ internal abstract class VTree
 {
     public static VTree Bool(bool v) => new Scalar(Types.ScalarValue.BoolVal(v));
     public static VTree S32(int v) => new Scalar(Types.ScalarValue.S32Val(v));
+    public static VTree S64(long v) => new Scalar(Types.ScalarValue.S64Val(v));
     public static VTree U32(uint v) => new Scalar(Types.ScalarValue.U32Val(v));
     public static VTree U64(ulong v) => new Scalar(Types.ScalarValue.U64Val(v));
     public static VTree F64(double v) => new Scalar(Types.ScalarValue.F64Val(Numeric.CanonicalizeF64(v)));
@@ -117,6 +118,19 @@ internal readonly struct ArenaView(Types.StructuredValue value)
         { Tag: Types.ScalarValue.Tags.U64Val } s => s.AsU64Val,
         { Tag: Types.ScalarValue.Tags.U32Val } s => s.AsU32Val,
         { Tag: Types.ScalarValue.Tags.S64Val } s when s.AsS64Val >= 0 => (ulong)s.AsS64Val,
+        _ => null,
+    };
+
+    public int? S32(uint idx) => Scalar(idx) switch
+    {
+        { Tag: Types.ScalarValue.Tags.S32Val } s => s.AsS32Val,
+        _ => null,
+    };
+
+    public long? S64(uint idx) => Scalar(idx) switch
+    {
+        { Tag: Types.ScalarValue.Tags.S64Val } s => s.AsS64Val,
+        { Tag: Types.ScalarValue.Tags.S32Val } s => s.AsS32Val,
         _ => null,
     };
 

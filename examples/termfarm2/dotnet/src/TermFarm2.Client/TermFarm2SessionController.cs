@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using TermFarm2.Model;
 using WasmGameQueue.Protocol;
 using WasmGameQueue.Runtime.Artifacts;
 using WasmGameQueue.Runtime.Sandbox;
@@ -100,7 +101,7 @@ public sealed class TermFarm2SessionController : IDisposable
             Dispatch(0, loadCmd);
         }
 
-        Dispatch(0, new DomainQueueCommand("farmer", "farm.inspect", StructuredValue.Empty));
+        Dispatch(0, Domain(new Command.FarmInspect()));
     }
 
     /// <summary>
@@ -114,7 +115,7 @@ public sealed class TermFarm2SessionController : IDisposable
         if (_sequencer.NextEventTick is ulong dueTick && DisplayTick >= dueTick)
         {
             ResponseEnvelope advanceResp = Dispatch(DisplayTick, new AdvanceClockCommand());
-            Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.inspect", StructuredValue.Empty));
+            Dispatch(DisplayTick, Domain(new Command.FarmInspect()));
             return ExtractEventMessages(advanceResp.ScheduledSteps);
         }
 
@@ -128,64 +129,44 @@ public sealed class TermFarm2SessionController : IDisposable
     {
         DisplayTick += deltaTicks;
         ResponseEnvelope advanceResp = Dispatch(DisplayTick, new AdvanceClockCommand());
-        Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.inspect", StructuredValue.Empty));
+        Dispatch(DisplayTick, Domain(new Command.FarmInspect()));
         return (advanceResp, ExtractEventMessages(advanceResp.ScheduledSteps));
     }
 
     public (bool Success, string Message) BuySeed(string seedId, uint amount = 1)
     {
-        StructuredValue payload = StructuredValueBuilder.Map(
-            ("amount", StructuredValueBuilder.U32(amount)),
-            ("seed_id", StructuredValueBuilder.Str(seedId))).Build();
-
-        ResponseEnvelope resp = Dispatch(DisplayTick, new DomainQueueCommand("farmer", "market.buy", payload));
+        ResponseEnvelope resp = Dispatch(DisplayTick, Domain(new Command.MarketBuy(new MarketBuy(seedId, amount))));
         return SummarizeDomainOutcome(resp);
     }
 
     public (bool Success, string Message) PlantSeed(string seedId, uint? plotIndex = null)
     {
-        StructuredValue payload = plotIndex is uint idx
-            ? StructuredValueBuilder.Map(
-                ("plot_index", StructuredValueBuilder.U32(idx)),
-                ("seed_id", StructuredValueBuilder.Str(seedId))).Build()
-            : StructuredValueBuilder.Map(
-                ("seed_id", StructuredValueBuilder.Str(seedId))).Build();
-
-        ResponseEnvelope resp = Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.plant", payload));
+        ResponseEnvelope resp = Dispatch(DisplayTick, Domain(new Command.FarmPlant(new FarmPlant(seedId, plotIndex))));
         return SummarizeDomainOutcome(resp);
     }
 
     public (bool Success, string Message) Harvest(uint? plotIndex = null)
     {
-        StructuredValue payload = plotIndex is uint idx
-            ? StructuredValueBuilder.Map(("plot_index", StructuredValueBuilder.U32(idx))).Build()
-            : StructuredValue.Empty;
-
-        ResponseEnvelope resp = Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.harvest", payload));
+        ResponseEnvelope resp = Dispatch(DisplayTick, Domain(new Command.FarmHarvest(new FarmHarvest(plotIndex))));
         return SummarizeDomainOutcome(resp);
     }
 
     public (bool Success, string Message) SellCrops(string? cropId = null, uint amount = 0)
     {
-        StructuredValue payload = cropId is not null
-            ? StructuredValueBuilder.Map(
-                ("amount", StructuredValueBuilder.U32(amount)),
-                ("crop_id", StructuredValueBuilder.Str(cropId))).Build()
-            : StructuredValue.Empty;
-
-        ResponseEnvelope resp = Dispatch(DisplayTick, new DomainQueueCommand("farmer", "inventory.sell", payload));
+        var sell = cropId is not null ? new InventorySell(cropId, amount) : new InventorySell(null, null);
+        ResponseEnvelope resp = Dispatch(DisplayTick, Domain(new Command.InventorySell(sell)));
         return SummarizeDomainOutcome(resp);
     }
 
     public (bool Success, string Message) BuyPlot()
     {
-        ResponseEnvelope resp = Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.buy-plot", StructuredValue.Empty));
+        ResponseEnvelope resp = Dispatch(DisplayTick, Domain(new Command.FarmBuyPlot()));
         return SummarizeDomainOutcome(resp);
     }
 
     public (bool Success, string Message) RotateMarketNow()
     {
-        ResponseEnvelope resp = Dispatch(DisplayTick, new DomainQueueCommand("farmer", "market.rotate", StructuredValue.Empty));
+        ResponseEnvelope resp = Dispatch(DisplayTick, Domain(new Command.MarketRotate()));
         return SummarizeDomainOutcome(resp);
     }
 
@@ -214,7 +195,7 @@ public sealed class TermFarm2SessionController : IDisposable
         }
 
         _activeOverlayIds.Add(overlay.Id);
-        Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.inspect", StructuredValue.Empty));
+        Dispatch(DisplayTick, Domain(new Command.FarmInspect()));
         return (true, overlay.AppliedMessage);
     }
 
@@ -297,7 +278,7 @@ public sealed class TermFarm2SessionController : IDisposable
         }
 
         // Always refresh the current FarmView from the active Rust component after replay/upgrade.
-        Dispatch(DisplayTick, new DomainQueueCommand("farmer", "farm.inspect", StructuredValue.Empty));
+        Dispatch(DisplayTick, Domain(new Command.FarmInspect()));
     }
 
     /// <summary>
@@ -381,6 +362,9 @@ public sealed class TermFarm2SessionController : IDisposable
         return ExecuteAndRecord(envelope);
     }
 
+    private static DomainQueueCommand Domain(Command command) =>
+        new("farmer", command.Kind, command.ToPayload());
+
     private ResponseEnvelope ExecuteAndRecord(CommandEnvelope envelope)
     {
         ResponseEnvelope response = _sequencer.ProcessCommand(envelope);
@@ -390,7 +374,11 @@ public sealed class TermFarm2SessionController : IDisposable
 
         if (response.Status == OutcomeStatus.Applied && response.Payload is DomainAppliedPayload applied)
         {
-            CurrentFarm = FarmView.FromStructuredValue(applied.Response);
+            if (!FarmView.TryDecode(applied.Response, out FarmView farm, out ModelError error))
+            {
+                throw new InvalidDataException($"The guest returned a farm view that does not match model/termfarm2.wit: {error.Message}");
+            }
+            CurrentFarm = farm;
         }
 
         if (envelope.Command is LoadStaticDataCommand ld &&

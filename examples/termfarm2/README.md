@@ -12,6 +12,10 @@
 
 ```text
 examples/termfarm2/
+  model/                     termfarm2.wit: commands, events, farm view and static data, plus generated .NET codecs
+    termfarm2.wit            The game data model (input of tools/wit-model-gen)
+    generate.ps1             Regenerates the Rust, C# guest and C# host codecs
+    TermFarm2.Model          Generated .NET codecs used by the client and the data packager
   gamelogic/                 100% C#: game rules, balance data, packaging
     logic/                   TermFarm2.Logic   -> termfarm2_logic.wasm (WASM Component, exports guest-logic)
     data/                    TermFarm2.Data    -> canonical WGQ-VAL packs (base crops/economy + Harvest Festival overlay)
@@ -26,6 +30,18 @@ examples/termfarm2/
     src/TermFarm2.Cli/       Termina terminal UI
     src/TermFarm2.Logic.InProcess/  in-process build of the C# guest, for debugging
 ```
+
+## Typed game data (`model/termfarm2.wit`)
+
+The game data that crosses the WIT boundary inside `structured-value` arenas is declared once in [`model/termfarm2.wit`](model/termfarm2.wit): the `command` and `event` variants, the `farm-view` response and the `crop-catalog` / `economy-config` static data packs. [`tools/wit-model-gen`](../../tools/wit-model-gen/README.md) generates typed codecs from it:
+
+| Generated file | Used by |
+| --- | --- |
+| `gamelogic/logic/TermFarm2.Model.generated.cs` | The C# guest (decodes commands and data packs, encodes events and the farm view) |
+| `model/TermFarm2.Model.generated.cs` (`TermFarm2.Model` project) | The .NET client and the static data packager |
+| `rust/crates/client/src/model.generated.rs` | The Rust client |
+
+The component still exports only `wasm-game-queue:core/guest-logic`, and the encoded bytes are the same as the earlier hand-written code, so recordings, saves and the static data packs are unchanged. After editing the WIT, run `pwsh model/generate.ps1` (needs Rust; on Windows dot-source `rust/env.ps1` first), then rebuild the guest. `generate.ps1 -Check` fails if a generated file is out of date.
 
 ## How the C# guest works
 

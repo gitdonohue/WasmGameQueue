@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/model/">
+    <Project Path="../model/TermFarm2.Model.csproj" />
+  </Folder>
   <Folder Name="/runtimes/">
     <Project Path="../../../runtimes/dotnet/src/WasmGameQueue.Protocol/WasmGameQueue.Protocol.csproj" />
     <Project Path="../../../runtimes/dotnet/src/WasmGameQueue.Packager/WasmGameQueue.Packager.csproj" />

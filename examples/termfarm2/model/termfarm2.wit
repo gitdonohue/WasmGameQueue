@@ -1,0 +1,206 @@
+package termfarm2:model@1.0.0;
+
+/// TermFarm2 game data carried across the `wasm-game-queue:core` boundary inside `structured-value`
+/// arenas (command payloads, domain events, command responses and static data packs).
+///
+/// The component does not export this interface: `tools/wit-model-gen` reads it and generates
+/// typed Rust and C# codecs for the guest, the clients and the data packager. See
+/// `tools/wit-model-gen/README.md` for the encoding rules.
+interface model {
+    /// One crop of the `termfarm.crops` catalog.
+    record crop-def {
+        id: string,
+        /// Defaults to a seedling icon when omitted.
+        icon: option<string>,
+        /// Seconds (logical ticks) from planting until the crop is ready.
+        grow-time: u64,
+        base-buy-price: u32,
+        base-sell-price: u32,
+    }
+
+    /// Payload of a `termfarm.crops` pack. In `overlay` mode the crops are merged by `id`.
+    record crop-catalog {
+        crops: list<crop-def>,
+    }
+
+    /// Payload of a `termfarm.economy` pack. Every field is optional so an overlay can
+    /// change only some of them.
+    record economy-config {
+        starting-coins: option<u32>,
+        initial-plots: option<u32>,
+        base-plot-price: option<f64>,
+        plot-price-growth: option<f64>,
+        market-rotation-ticks: option<u64>,
+        market-max-items: option<u32>,
+        manual-rotate-cost: option<u32>,
+        min-modifier: option<f64>,
+        max-modifier: option<f64>,
+    }
+
+    record market-buy {
+        seed-id: string,
+        /// Defaults to 1.
+        amount: option<u32>,
+    }
+
+    record farm-plant {
+        seed-id: string,
+        /// The first empty plot when omitted.
+        plot-index: option<u32>,
+    }
+
+    record farm-harvest {
+        /// Every mature plot when omitted.
+        plot-index: option<u32>,
+    }
+
+    record inventory-sell {
+        /// Every crop in the barn when omitted.
+        crop-id: option<string>,
+        /// All owned units of `crop-id` when omitted or 0.
+        amount: option<u32>,
+    }
+
+    /// Domain commands accepted by `apply-command` (`command-kind` + `payload`).
+    variant command {
+        /// Refreshes the farm view without changing state.
+        farm-inspect,
+        market-buy(market-buy),
+        market-rotate,
+        farm-plant(farm-plant),
+        farm-harvest(farm-harvest),
+        inventory-sell(inventory-sell),
+        farm-buy-plot,
+    }
+
+    record seed-bought {
+        seed-id: string,
+        icon: string,
+        amount: u32,
+        unit-price: u32,
+        total-price: u32,
+        message: string,
+    }
+
+    record market-rotated {
+        available-seeds: list<string>,
+        tick: u64,
+        /// Set when a player paid for the rotation, absent for the scheduled rotation.
+        paid-coins: option<u32>,
+        message: string,
+    }
+
+    record crop-planted {
+        seed-id: string,
+        icon: string,
+        plot-index: u32,
+        ready-at: u64,
+        message: string,
+    }
+
+    record crop-harvested {
+        crop-id: string,
+        icon: string,
+        amount: u32,
+        message: string,
+    }
+
+    record crop-sold {
+        crop-id: string,
+        amount: u32,
+        unit-price: u32,
+        total-coins: u32,
+        message: string,
+    }
+
+    record plot-purchased {
+        paid-coins: u32,
+        total-plots: u32,
+        message: string,
+    }
+
+    record crop-matured {
+        crop-id: string,
+        icon: string,
+        plot-index: u32,
+        message: string,
+    }
+
+    /// Domain events emitted by commands and scheduled steps (`event-kind` + `payload`).
+    variant event {
+        seed-bought(seed-bought),
+        market-rotated(market-rotated),
+        crop-planted(crop-planted),
+        crop-harvested(crop-harvested),
+        crop-sold(crop-sold),
+        plot-purchased(plot-purchased),
+        crop-matured(crop-matured),
+    }
+
+    /// A plot. The crop fields are omitted for an empty plot.
+    record plot-view {
+        index: u32,
+        is-empty: bool,
+        is-ready: bool,
+        crop-id: option<string>,
+        icon: option<string>,
+        planted-at: option<u64>,
+        ready-at: option<u64>,
+        grow-time: option<u64>,
+    }
+
+    record seed-stack-view {
+        id: string,
+        icon: string,
+        amount: u32,
+    }
+
+    record crop-stack-view {
+        id: string,
+        icon: string,
+        amount: u32,
+        unit-sell-price: u32,
+        total-sell-value: u32,
+    }
+
+    record market-listing-view {
+        id: string,
+        icon: string,
+        base-buy-price: u32,
+        base-sell-price: u32,
+        buy-price: u32,
+        sell-price: u32,
+        grow-time: u64,
+        modifier: f64,
+        profit-per-seed: s32,
+        trend-percent: s32,
+        is-modified: bool,
+    }
+
+    /// The response of every successful domain command. All derived values are computed in the guest.
+    record farm-view {
+        tick: u64,
+        coins: u32,
+        total-plots: u32,
+        ready-to-harvest: u32,
+        growing-crops: u32,
+        total-seeds: u32,
+        total-crops: u32,
+        total-barn-value: u32,
+        next-plot-price: u32,
+        plot-price-growth: f64,
+        can-buy-plot: bool,
+        manual-rotate-cost: u32,
+        can-rotate-market: bool,
+        crop-catalog-size: u32,
+        market-trend: f64,
+        market-trend-percent: s32,
+        market-rotation-ticks: u64,
+        next-market-rotation-tick: u64,
+        action-message: string,
+        plots: list<plot-view>,
+        seeds: list<seed-stack-view>,
+        crops: list<crop-stack-view>,
+        market-listings: list<market-listing-view>,
+    }
+}

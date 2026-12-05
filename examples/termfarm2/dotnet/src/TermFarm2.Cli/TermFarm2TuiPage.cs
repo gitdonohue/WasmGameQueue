@@ -312,7 +312,7 @@ public sealed class TermFarm2TuiPage : ReactivePage<TermFarm2TuiViewModel>
             string body =
                 $"{buyLine}\n" +
                 $"Sell: {item.SellPrice}c ({profitStr}/seed)\n" +
-                $"Grow: {FarmView.FormatDuration(item.GrowTimeTicks)}\n" +
+                $"Grow: {FarmView.FormatDuration(item.GrowTime)}\n" +
                 $"Mod:  {trendStr}\n\n" +
                 $"[{i + 1}] Buy 1 ({item.BuyPrice}c){(canBuy1 ? "" : " - low coins")}\n" +
                 $"[Shift+{i + 1}] Buy 5 ({item.BuyPrice * 5}c){(canBuy5 ? "" : " - low coins")}";
