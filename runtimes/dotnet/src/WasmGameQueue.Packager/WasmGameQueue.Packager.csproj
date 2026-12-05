@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>WasmGameQueue.Packager</RootNamespace>
+    <Description>Packages a WasmGameQueue logic component together with canonical static data packs and catalog.json into an artifacts directory.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WasmGameQueue.Protocol\WasmGameQueue.Protocol.csproj" />
+  </ItemGroup>
+</Project>

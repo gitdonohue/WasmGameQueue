@@ -1,15 +1,18 @@
+using WasmGameQueue.Packager;
 using WasmGameQueue.Protocol;
 
 namespace TermFarm2.Data;
 
-public sealed record CropDefinition(
+[StructuredValueRecord]
+public sealed partial record CropDefinition(
     string Id,
     string Icon,
-    ulong GrowTimeSeconds,
+    [StructuredField("grow_time")] ulong GrowTimeSeconds,
     uint BaseBuyPrice,
     uint BaseSellPrice);
 
-public sealed record EconomyDefinition(
+[StructuredValueRecord]
+public sealed partial record EconomyDefinition(
     uint StartingCoins,
     uint InitialPlots,
     double BasePlotPrice,
@@ -20,17 +23,9 @@ public sealed record EconomyDefinition(
     double MinModifier,
     double MaxModifier);
 
-public sealed record BuiltDataPack(
-    string Id,
-    string Title,
-    string Icon,
-    string AppliedMessage,
-    string Namespace,
-    SemVer SchemaVersion,
-    DataLoadMode Mode,
-    string RelativeFile,
-    byte[] EncodedPayloadBytes,
-    Sha256Digest Digest);
+/// <summary>Payload of a <c>termfarm.crops</c> pack.</summary>
+[StructuredValueRecord]
+public sealed partial record CropCatalog(IReadOnlyList<CropDefinition> Crops);
 
 /// <summary>
 /// Authoritative C# game balance data matching <c>indium114/termfarm</c>
@@ -79,43 +74,14 @@ public static class TermFarm2StaticData
         new("cantaloupe", "🍈", 60 * 15, 15, 38),
     ];
 
-    public static StructuredValue BuildCropsValue(IEnumerable<CropDefinition> crops)
+    public static IReadOnlyList<DataPack> BuildBootstrapPacks()
     {
-        StructuredValueBuilder.ValueTree[] items = crops
-            .Select(c => StructuredValueBuilder.Map(
-                ("base_buy_price", StructuredValueBuilder.U32(c.BaseBuyPrice)),
-                ("base_sell_price", StructuredValueBuilder.U32(c.BaseSellPrice)),
-                ("grow_time", StructuredValueBuilder.U64(c.GrowTimeSeconds)),
-                ("icon", StructuredValueBuilder.Str(c.Icon)),
-                ("id", StructuredValueBuilder.Str(c.Id))))
-            .ToArray();
-
-        return StructuredValueBuilder.Map(
-            ("crops", StructuredValueBuilder.Sequence(items))
-        ).Build();
-    }
-
-    public static StructuredValue BuildEconomyValue(EconomyDefinition econ) =>
-        StructuredValueBuilder.Map(
-            ("base_plot_price", StructuredValueBuilder.F64(econ.BasePlotPrice)),
-            ("initial_plots", StructuredValueBuilder.U32(econ.InitialPlots)),
-            ("manual_rotate_cost", StructuredValueBuilder.U32(econ.ManualRotateCost)),
-            ("market_max_items", StructuredValueBuilder.U32(econ.MarketMaxItems)),
-            ("market_rotation_ticks", StructuredValueBuilder.U64(econ.MarketRotationTicks)),
-            ("max_modifier", StructuredValueBuilder.F64(econ.MaxModifier)),
-            ("min_modifier", StructuredValueBuilder.F64(econ.MinModifier)),
-            ("plot_price_growth", StructuredValueBuilder.F64(econ.PlotPriceGrowth)),
-            ("starting_coins", StructuredValueBuilder.U32(econ.StartingCoins))
-        ).Build();
-
-    public static IReadOnlyList<BuiltDataPack> BuildBootstrapPacks()
-    {
-        StructuredValue econ = BuildEconomyValue(BaseEconomy);
-        StructuredValue crops = BuildCropsValue(BaseCrops);
+        StructuredValue econ = BaseEconomy.ToStructuredValue();
+        StructuredValue crops = new CropCatalog(BaseCrops).ToStructuredValue();
 
         return
         [
-            EncodePack(
+            DataPack.Encode(
                 "economy-base",
                 "Base Economy",
                 "🪙",
@@ -125,7 +91,7 @@ public static class TermFarm2StaticData
                 DataLoadMode.ReplaceAll,
                 "data/termfarm.economy.v1.0.0.wgqv",
                 econ),
-            EncodePack(
+            DataPack.Encode(
                 "crops-base",
                 "Base Crops Catalog",
                 "🌾",
@@ -138,12 +104,12 @@ public static class TermFarm2StaticData
         ];
     }
 
-    public static IReadOnlyList<BuiltDataPack> BuildLiveOpsOverlays()
+    public static IReadOnlyList<DataPack> BuildLiveOpsOverlays()
     {
-        StructuredValue festival = BuildCropsValue(HarvestFestivalOverlayCrops);
+        StructuredValue festival = new CropCatalog(HarvestFestivalOverlayCrops).ToStructuredValue();
         return
         [
-            EncodePack(
+            DataPack.Encode(
                 "harvest-festival",
                 "Harvest Festival",
                 "🎃",
@@ -154,31 +120,5 @@ public static class TermFarm2StaticData
                 "data/termfarm.crops.harvest_festival.v1.1.0.wgqv",
                 festival),
         ];
-    }
-
-    private static BuiltDataPack EncodePack(
-        string id,
-        string title,
-        string icon,
-        string appliedMessage,
-        string @namespace,
-        SemVer version,
-        DataLoadMode mode,
-        string relativeFile,
-        StructuredValue value)
-    {
-        byte[] bytes = WireCodec.EncodeStructuredValuePayload(value);
-        Sha256Digest digest = CanonicalHasher.HashStructuredValue(value);
-        return new BuiltDataPack(
-            id,
-            title,
-            icon,
-            appliedMessage,
-            @namespace,
-            version,
-            mode,
-            relativeFile,
-            bytes,
-            digest);
     }
 }

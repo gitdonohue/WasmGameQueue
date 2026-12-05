@@ -1,0 +1,9 @@
+[package]
+name = "wasm-game-queue-packager"
+version = "0.1.0"
+edition = "2024"
+description = "Packages a Rust guest core module as a WebAssembly Component together with canonical static data packs and catalog.json"
+
+[dependencies]
+wasm-game-queue-protocol = { path = "../protocol" }
+wit-component = "0.263.0"

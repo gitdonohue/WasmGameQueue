@@ -245,14 +245,15 @@ dependencies = [
 name = "termfarm-data"
 version = "0.1.0"
 dependencies = [
- "sha2",
+ "wasm-game-queue-packager",
+ "wasm-game-queue-protocol",
 ]
 
 [[package]]
 name = "termfarm-logic"
 version = "0.1.0"
 dependencies = [
- "sha2",
+ "wasm-game-queue-guest",
  "wit-bindgen",
 ]
 
@@ -261,7 +262,27 @@ name = "termfarm-packager"
 version = "0.1.0"
 dependencies = [
  "termfarm-data",
- "wit-component 0.263.0",
+ "wasm-game-queue-packager",
+]
+
+[[package]]
+name = "thiserror"
+version = "2.0.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+dependencies = [
+ "thiserror-impl",
+]
+
+[[package]]
+name = "thiserror-impl"
+version = "2.0.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
 ]
 
 [[package]]
@@ -300,6 +321,30 @@ checksum = "0b883a26aea02eaabe2d2c3fba7eb039ef5cdcb5d5201ae5551e73d5e251a81f"
 dependencies = [
  "leb128fmt",
  "wasmparser 0.263.0",
+]
+
+[[package]]
+name = "wasm-game-queue-guest"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "wasm-game-queue-packager"
+version = "0.1.0"
+dependencies = [
+ "wasm-game-queue-protocol",
+ "wit-component 0.263.0",
+]
+
+[[package]]
+name = "wasm-game-queue-protocol"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]

@@ -3,4 +3,6 @@ resolver = "2"
 members = [
     "crates/protocol",
     "crates/runtime",
+    "crates/guest",
+    "crates/packager",
 ]

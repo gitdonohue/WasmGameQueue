@@ -1,25 +1,9 @@
-pub mod wire;
-
-use wire::ValueTree;
+use wasm_game_queue_packager::{DataLoadMode, DataPack, encode_payload};
+use wasm_game_queue_protocol::ValueTree;
 
 pub const GAME_ID: &str = "termfarm";
 pub const CROPS_NAMESPACE: &str = "termfarm.crops";
 pub const ECONOMY_NAMESPACE: &str = "termfarm.economy";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PackLoadMode {
-    ReplaceAll,
-    Overlay,
-}
-
-impl PackLoadMode {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            PackLoadMode::ReplaceAll => "replace-all",
-            PackLoadMode::Overlay => "overlay",
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct CropDefinition {
@@ -82,76 +66,63 @@ pub const HARVEST_FESTIVAL_OVERLAY_CROPS: &[CropDefinition] = &[
     CropDefinition { id: "cantaloupe", icon: "🍈", grow_time_seconds: 60 * 15, base_buy_price: 15, base_sell_price: 38 },
 ];
 
-pub struct BuiltDataPack {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub icon: &'static str,
-    pub applied_message: &'static str,
-    pub namespace: &'static str,
-    pub schema_version: (u32, u32, u32),
-    pub mode: PackLoadMode,
-    pub relative_file: &'static str,
-    pub payload_bytes: Vec<u8>,
-    pub sha256_hex: String,
-}
-
 pub fn build_crops_tree(crops: &[CropDefinition]) -> ValueTree {
     let items: Vec<ValueTree> = crops
         .iter()
         .map(|c| {
             ValueTree::map(vec![
-                ("base_buy_price", ValueTree::U32(c.base_buy_price)),
-                ("base_sell_price", ValueTree::U32(c.base_sell_price)),
-                ("grow_time", ValueTree::U64(c.grow_time_seconds)),
+                ("base_buy_price", ValueTree::u32(c.base_buy_price)),
+                ("base_sell_price", ValueTree::u32(c.base_sell_price)),
+                ("grow_time", ValueTree::u64(c.grow_time_seconds)),
                 ("icon", ValueTree::str(c.icon)),
                 ("id", ValueTree::str(c.id)),
             ])
         })
         .collect();
 
-    ValueTree::map(vec![("crops", ValueTree::Seq(items))])
+    ValueTree::map(vec![("crops", ValueTree::seq(items))])
 }
 
 pub fn build_economy_tree(econ: &EconomyDefinition) -> ValueTree {
     ValueTree::map(vec![
-        ("base_plot_price", ValueTree::F64(econ.base_plot_price)),
-        ("initial_plots", ValueTree::U32(econ.initial_plots)),
-        ("manual_rotate_cost", ValueTree::U32(econ.manual_rotate_cost)),
-        ("market_max_items", ValueTree::U32(econ.market_max_items)),
-        ("market_rotation_ticks", ValueTree::U64(econ.market_rotation_ticks)),
-        ("max_modifier", ValueTree::F64(econ.max_modifier)),
-        ("min_modifier", ValueTree::F64(econ.min_modifier)),
-        ("plot_price_growth", ValueTree::F64(econ.plot_price_growth)),
-        ("starting_coins", ValueTree::U32(econ.starting_coins)),
+        ("base_plot_price", ValueTree::f64(econ.base_plot_price)),
+        ("initial_plots", ValueTree::u32(econ.initial_plots)),
+        ("manual_rotate_cost", ValueTree::u32(econ.manual_rotate_cost)),
+        ("market_max_items", ValueTree::u32(econ.market_max_items)),
+        ("market_rotation_ticks", ValueTree::u64(econ.market_rotation_ticks)),
+        ("max_modifier", ValueTree::f64(econ.max_modifier)),
+        ("min_modifier", ValueTree::f64(econ.min_modifier)),
+        ("plot_price_growth", ValueTree::f64(econ.plot_price_growth)),
+        ("starting_coins", ValueTree::u32(econ.starting_coins)),
     ])
 }
 
 /// Returns the ordered bootstrap static data packs loaded at session genesis.
-pub fn build_bootstrap_packs() -> Vec<BuiltDataPack> {
-    let (econ_bytes, econ_sha) = build_economy_tree(&BASE_ECONOMY).encode_and_hash();
-    let (crops_bytes, crops_sha) = build_crops_tree(BASE_CROPS).encode_and_hash();
+pub fn build_bootstrap_packs() -> Vec<DataPack> {
+    let (econ_bytes, econ_sha) = encode_payload(build_economy_tree(&BASE_ECONOMY));
+    let (crops_bytes, crops_sha) = encode_payload(build_crops_tree(BASE_CROPS));
 
     vec![
-        BuiltDataPack {
+        DataPack {
             id: "economy-base",
             title: "Base Economy",
             icon: "🪙",
             applied_message: "Base economy parameters loaded.",
             namespace: ECONOMY_NAMESPACE,
             schema_version: (1, 0, 0),
-            mode: PackLoadMode::ReplaceAll,
+            mode: DataLoadMode::ReplaceAll,
             relative_file: "data/termfarm.economy.v1.0.0.wgqv",
             payload_bytes: econ_bytes,
             sha256_hex: econ_sha,
         },
-        BuiltDataPack {
+        DataPack {
             id: "crops-base",
             title: "Base Crops Catalog",
             icon: "🌾",
             applied_message: "Base crops catalog loaded.",
             namespace: CROPS_NAMESPACE,
             schema_version: (1, 0, 0),
-            mode: PackLoadMode::ReplaceAll,
+            mode: DataLoadMode::ReplaceAll,
             relative_file: "data/termfarm.crops.v1.0.0.wgqv",
             payload_bytes: crops_bytes,
             sha256_hex: crops_sha,
@@ -160,17 +131,17 @@ pub fn build_bootstrap_packs() -> Vec<BuiltDataPack> {
 }
 
 /// Returns optional live-ops overlay static data packs available mid-session.
-pub fn build_live_ops_overlays() -> Vec<BuiltDataPack> {
-    let (fest_bytes, fest_sha) = build_crops_tree(HARVEST_FESTIVAL_OVERLAY_CROPS).encode_and_hash();
+pub fn build_live_ops_overlays() -> Vec<DataPack> {
+    let (fest_bytes, fest_sha) = encode_payload(build_crops_tree(HARVEST_FESTIVAL_OVERLAY_CROPS));
 
-    vec![BuiltDataPack {
+    vec![DataPack {
         id: "harvest-festival",
         title: "Harvest Festival",
         icon: "🎃",
         applied_message: "Live-Ops Static Data Overlay applied: 🎃 Pumpkin added & berry/melon sell prices boosted!",
         namespace: CROPS_NAMESPACE,
         schema_version: (1, 1, 0),
-        mode: PackLoadMode::Overlay,
+        mode: DataLoadMode::Overlay,
         relative_file: "data/termfarm.crops.harvest_festival.v1.1.0.wgqv",
         payload_bytes: fest_bytes,
         sha256_hex: fest_sha,

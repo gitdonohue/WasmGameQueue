@@ -7,6 +7,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\data\TermFarm2.Data.csproj" />
-    <ProjectReference Include="..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Protocol\WasmGameQueue.Protocol.csproj" />
+    <ProjectReference Include="..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Packager\WasmGameQueue.Packager.csproj" />
   </ItemGroup>
 </Project>

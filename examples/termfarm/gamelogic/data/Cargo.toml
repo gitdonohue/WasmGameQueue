@@ -2,7 +2,11 @@
 name = "termfarm-data"
 version = "0.1.0"
 edition = "2024"
-description = "Authoritative TermFarm static balance data, live-ops overlays, and canonical WGQ-VAL binary pack encoder"
+description = "Authoritative TermFarm static balance data and live-ops overlays"
+
+[lib]
+path = "src/gamedata.rs"
 
 [dependencies]
-sha2 = { version = "0.10", default-features = false }
+wasm-game-queue-packager = { path = "../../../../runtimes/rust/crates/packager" }
+wasm-game-queue-protocol = { path = "../../../../runtimes/rust/crates/protocol" }

@@ -5,6 +5,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Protocol\WasmGameQueue.Protocol.csproj" />
+    <ProjectReference Include="..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Packager\WasmGameQueue.Packager.csproj" />
+    <ProjectReference Include="..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Protocol.Generators\WasmGameQueue.Protocol.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

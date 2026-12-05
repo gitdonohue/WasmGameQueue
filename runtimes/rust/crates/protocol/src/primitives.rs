@@ -225,6 +225,13 @@ impl DataLoadMode {
             _ => Err(format!("Unknown DataLoadMode '{text}'.")),
         }
     }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ReplaceAll => "replace-all",
+            Self::Overlay => "overlay",
+        }
+    }
 }
 
 /// Deterministic resource and execution limits pinned per session in `InitSession`.

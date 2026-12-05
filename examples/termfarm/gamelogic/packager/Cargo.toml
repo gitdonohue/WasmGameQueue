@@ -6,4 +6,4 @@ description = "Packages TermFarm Rust WASM Component logic, canonical static dat
 
 [dependencies]
 termfarm-data = { path = "../data" }
-wit-component = "0.263.0"
+wasm-game-queue-packager = { path = "../../../../runtimes/rust/crates/packager" }

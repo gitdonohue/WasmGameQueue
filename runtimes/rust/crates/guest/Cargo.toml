@@ -1,0 +1,12 @@
+[package]
+name = "wasm-game-queue-guest"
+version = "0.1.0"
+edition = "2024"
+description = "Shared helpers for Rust WasmGameQueue guest components: WIT types, deterministic PRNG, and StructuredValue builders/readers"
+
+[dependencies]
+wit-bindgen = { version = "0.63.0", default-features = false, features = ["macros", "realloc", "std"] }
+sha2 = { version = "0.10", default-features = false }
+
+[dev-dependencies]
+wasm-game-queue-protocol = { path = "../protocol" }

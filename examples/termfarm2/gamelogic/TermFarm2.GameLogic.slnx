@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/runtimes/">
     <Project Path="../../../runtimes/dotnet/src/WasmGameQueue.Protocol/WasmGameQueue.Protocol.csproj" />
+    <Project Path="../../../runtimes/dotnet/src/WasmGameQueue.Packager/WasmGameQueue.Packager.csproj" />
   </Folder>
   <Folder Name="/gamelogic/">
     <Project Path="logic/TermFarm2.Logic.csproj" />

@@ -10,9 +10,9 @@ using Microsoft.CodeAnalysis.Text;
 namespace WasmGameQueue.Protocol.Generators;
 
 /// <summary>
-/// Emits <c>FromStructuredValue</c> decoders for <c>partial</c> types marked with
-/// <c>[WasmGameQueue.Protocol.StructuredValueRecord]</c>, reading each constructor parameter from the
-/// mapping field named after it in <c>snake_case</c> (or <c>[StructuredField("key")]</c>).
+/// Emits <c>FromStructuredValue</c> decoders and <c>ToValueTree</c>/<c>ToStructuredValue</c> encoders for
+/// <c>partial</c> types marked with <c>[WasmGameQueue.Protocol.StructuredValueRecord]</c>, mapping each
+/// constructor parameter to the field named after it in <c>snake_case</c> (or <c>[StructuredField("key")]</c>).
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class StructuredValueRecordGenerator : IIncrementalGenerator
@@ -103,6 +103,8 @@ public sealed class StructuredValueRecordGenerator : IIncrementalGenerator
         }
 
         var args = new List<string>();
+        var writes = new List<(string Key, string Expression, string? NullCheck)>();
+        bool canEncode = true;
         foreach (IParameterSymbol parameter in ctor.Parameters)
         {
             string key = FieldKey(parameter, type);
@@ -115,14 +117,72 @@ public sealed class StructuredValueRecordGenerator : IIncrementalGenerator
                 continue;
             }
             args.Add(read);
+
+            // Encoding needs a readable property matching the parameter; types without one stay decode-only.
+            IPropertySymbol? property = FindProperty(type, parameter.Name);
+            string? write = property is null ? null : WriteExpression(parameter.Type, "this." + property.Name);
+            if (write is null)
+            {
+                canEncode = false;
+            }
+            else
+            {
+                // Null optional fields are omitted, which the decoder reads back as null.
+                bool optional = parameter.NullableAnnotation == NullableAnnotation.Annotated && parameter.Type.IsReferenceType;
+                writes.Add((key, write, optional ? "this." + property!.Name : null));
+            }
         }
 
         model.Diagnostics = diagnostics.ToImmutable();
         if (diagnostics.Count == 0)
         {
-            model.Source = Emit(type, args);
+            model.Source = Emit(type, args, canEncode ? writes : null);
         }
         return model;
+    }
+
+    private static IPropertySymbol? FindProperty(INamedTypeSymbol type, string parameterName)
+    {
+        IEnumerable<IPropertySymbol> properties = type.GetMembers().OfType<IPropertySymbol>()
+            .Where(p => !p.IsStatic && p.GetMethod is { DeclaredAccessibility: Accessibility.Public } && p.Parameters.Length == 0);
+        return properties.FirstOrDefault(p => p.Name == parameterName)
+            ?? properties.FirstOrDefault(p => string.Equals(p.Name, parameterName, System.StringComparison.OrdinalIgnoreCase));
+    }
+
+    private const string Builder = "global::WasmGameQueue.Protocol.StructuredValueBuilder";
+
+    private static string? WriteExpression(ITypeSymbol type, string value)
+    {
+        switch (type.SpecialType)
+        {
+            case SpecialType.System_Boolean: return $"{Builder}.Bool({value})";
+            case SpecialType.System_Int32: return $"{Builder}.S32({value})";
+            case SpecialType.System_Int64: return $"{Builder}.S64({value})";
+            case SpecialType.System_UInt32: return $"{Builder}.U32({value})";
+            case SpecialType.System_UInt64: return $"{Builder}.U64({value})";
+            case SpecialType.System_Double: return $"{Builder}.F64({value})";
+            case SpecialType.System_String:
+                return $"{Builder}.Str({value})";
+        }
+
+        if (IsRecordType(type))
+        {
+            return $"{value}.ToValueTree()";
+        }
+
+        if (type is INamedTypeSymbol { IsGenericType: true } named &&
+            named.TypeArguments.Length == 1 &&
+            IsRecordType(named.TypeArguments[0]) &&
+            named.ConstructedFrom.ToDisplayString() is
+                "System.Collections.Generic.IReadOnlyList<T>" or
+                "System.Collections.Generic.IReadOnlyCollection<T>" or
+                "System.Collections.Generic.IEnumerable<T>")
+        {
+            return $"{Builder}.Sequence(global::System.Linq.Enumerable.ToArray(" +
+                $"global::System.Linq.Enumerable.Select({value}, static e => e.ToValueTree())))";
+        }
+
+        return null;
     }
 
     private static string FieldKey(IParameterSymbol parameter, INamedTypeSymbol type)
@@ -197,7 +257,7 @@ public sealed class StructuredValueRecordGenerator : IIncrementalGenerator
     private static bool IsRecordType(ITypeSymbol type) =>
         type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == RecordAttribute);
 
-    private static string Emit(INamedTypeSymbol type, List<string> args)
+    private static string Emit(INamedTypeSymbol type, List<string> args, List<(string Key, string Expression, string? NullCheck)>? writes)
     {
         var sb = new StringBuilder();
         sb.AppendLine("// <auto-generated by WasmGameQueue.Protocol.Generators />");
@@ -240,6 +300,52 @@ public sealed class StructuredValueRecordGenerator : IIncrementalGenerator
         for (int i = 0; i < args.Count; i++)
         {
             sb.Append(indent).Append("            ").Append(args[i]).AppendLine(i < args.Count - 1 ? "," : ");");
+        }
+
+        if (writes is not null)
+        {
+            sb.AppendLine();
+            sb.Append(indent).AppendLine("    /// <summary>Encodes this value as a canonical mapping (keys sorted in UTF-8 byte order; null optional fields omitted).</summary>");
+            if (writes.All(w => w.NullCheck is null))
+            {
+                sb.Append(indent).Append("    public ").Append(Builder).AppendLine(".ValueTree ToValueTree() =>");
+                sb.Append(indent).Append("        ").Append(Builder).Append(".Map(");
+                if (writes.Count == 0)
+                {
+                    sb.AppendLine(");");
+                }
+                else
+                {
+                    sb.AppendLine();
+                    for (int i = 0; i < writes.Count; i++)
+                    {
+                        sb.Append(indent).Append("            (").Append(SymbolDisplay.FormatLiteral(writes[i].Key, quote: true))
+                            .Append(", ").Append(writes[i].Expression).AppendLine(i < writes.Count - 1 ? ")," : "));");
+                    }
+                }
+            }
+            else
+            {
+                sb.Append(indent).Append("    public ").Append(Builder).AppendLine(".ValueTree ToValueTree()");
+                sb.Append(indent).AppendLine("    {");
+                sb.Append(indent).Append("        var entries = new global::System.Collections.Generic.List<(string, ")
+                    .Append(Builder).Append(".ValueTree)>(").Append(writes.Count).AppendLine(");");
+                foreach ((string key, string expression, string? nullCheck) in writes)
+                {
+                    sb.Append(indent).Append("        ");
+                    if (nullCheck is not null)
+                    {
+                        sb.Append("if (").Append(nullCheck).Append(" is not null) ");
+                    }
+                    sb.Append("entries.Add((").Append(SymbolDisplay.FormatLiteral(key, quote: true))
+                        .Append(", ").Append(expression).AppendLine("));");
+                }
+                sb.Append(indent).Append("        return ").Append(Builder).AppendLine(".Map(entries.ToArray());");
+                sb.Append(indent).AppendLine("    }");
+            }
+            sb.AppendLine();
+            sb.Append(indent).AppendLine("    /// <summary>Encodes this value as a canonical <see cref=\"global::WasmGameQueue.Protocol.StructuredValue\"/>.</summary>");
+            sb.Append(indent).AppendLine("    public global::WasmGameQueue.Protocol.StructuredValue ToStructuredValue() => ToValueTree().Build();");
         }
         sb.Append(indent).AppendLine("}");
 

@@ -1,93 +1,22 @@
-use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 wit_bindgen::generate!({
     path: "../../../../wit",
     world: "game-component",
+    with: { "wasm-game-queue:core/types@0.1.0": wasm_game_queue_guest::types },
 });
 
 use exports::wasm_game_queue::core::guest_logic::Guest;
-use wasm_game_queue::core::types::{
+use wasm_game_queue_guest::types::{
     CommandOutcome, ComponentDescriptor, DataLoadMode, DomainCommand, DomainEvent,
-    DomainRejection, EventSchedule, FieldEntry, LifecycleFailure, LogicalClock, ScalarValue,
-    Semver, SessionInit, Sha256Digest, StateSnapshot, StaticDataPack, StructuredValue,
-    TickOutcome, ValueNode,
+    DomainRejection, EventSchedule, LifecycleFailure, LogicalClock, Semver, SessionInit,
+    Sha256Digest, StateSnapshot, StaticDataPack, StructuredValue, TickOutcome,
+};
+use wasm_game_queue_guest::{
+    ArenaView, DeterministicRng, VTree, canonicalize_f64, hash_state, reject,
 };
 
-const CANONICAL_NAN_F64_BITS: u64 = 0x7ff8_0000_0000_0000;
-
-fn canonicalize_f64(v: f64) -> f64 {
-    if v.is_nan() {
-        f64::from_bits(CANONICAL_NAN_F64_BITS)
-    } else {
-        v
-    }
-}
-
-/// Deterministic SplitMix64 + Xoshiro256** PRNG (zero OS entropy, fully snapshot-serializable).
-#[derive(Clone, Debug)]
-struct DeterministicRng {
-    s: [u64; 4],
-}
-
-impl DeterministicRng {
-    fn from_seed(seed: u64) -> Self {
-        let mut z = seed;
-        let mut next_sm = || {
-            z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            let mut x = z;
-            x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            x ^ (x >> 31)
-        };
-        Self {
-            s: [next_sm(), next_sm(), next_sm(), next_sm()],
-        }
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        let result = (self.s[1].wrapping_mul(5)).rotate_left(7).wrapping_mul(9);
-        let t = self.s[1] << 17;
-        self.s[2] ^= self.s[0];
-        self.s[3] ^= self.s[1];
-        self.s[1] ^= self.s[2];
-        self.s[0] ^= self.s[3];
-        self.s[2] ^= t;
-        self.s[3] = self.s[3].rotate_left(45);
-        result
-    }
-
-    /// Unbiased bounded integer in `[0, bound)`.
-    fn next_bounded(&mut self, bound: usize) -> usize {
-        if bound <= 1 {
-            return 0;
-        }
-        let b = bound as u64;
-        let threshold = b.wrapping_neg() % b;
-        loop {
-            let x = self.next_u64();
-            let m = (x as u128).wrapping_mul(b as u128);
-            let l = m as u64;
-            if l >= threshold {
-                return (m >> 64) as usize;
-            }
-        }
-    }
-
-    /// Deterministic uniform f64 in `[min, max]`.
-    fn next_f64_range(&mut self, min: f64, max: f64) -> f64 {
-        let unit = ((self.next_u64() >> 11) as f64) * (1.0 / ((1u64 << 53) as f64));
-        canonicalize_f64(min + unit * (max - min))
-    }
-
-    fn shuffle<T>(&mut self, slice: &mut [T]) {
-        for i in (1..slice.len()).rev() {
-            let j = self.next_bounded(i + 1);
-            slice.swap(i, j);
-        }
-    }
-}
 
 #[derive(Clone, Debug)]
 struct CropDef {
@@ -435,207 +364,69 @@ impl FarmSimulation {
         .into_structured_value()
     }
 
-    fn compute_sha256(&self) -> Sha256Digest {
-        let mut h = Sha256::new();
-        h.update(b"TERMFARM-STATE\x01");
-        h.update((self.session_id.len() as u32).to_le_bytes());
-        h.update(self.session_id.as_bytes());
-        for word in self.rng.s {
-            h.update(word.to_le_bytes());
-        }
-        h.update(self.coins.to_le_bytes());
-        h.update(self.current_tick.to_le_bytes());
-        h.update((self.economy_applied_to_genesis as u8).to_le_bytes());
-
-        h.update((self.plots.len() as u32).to_le_bytes());
-        for plot in &self.plots {
-            match &plot.planted {
-                Some(p) => {
-                    h.update([1u8]);
-                    h.update((p.crop_id.len() as u32).to_le_bytes());
-                    h.update(p.crop_id.as_bytes());
-                    h.update(p.planted_at.to_le_bytes());
-                    h.update(p.ready_at.to_le_bytes());
-                    h.update([p.matured_notified as u8]);
-                }
-                None => h.update([0u8]),
-            }
-        }
-
-        h.update((self.seed_inventory.len() as u32).to_le_bytes());
-        for (k, &v) in &self.seed_inventory {
-            h.update((k.len() as u32).to_le_bytes());
-            h.update(k.as_bytes());
-            h.update(v.to_le_bytes());
-        }
-
-        h.update((self.crop_inventory.len() as u32).to_le_bytes());
-        for (k, &v) in &self.crop_inventory {
-            h.update((k.len() as u32).to_le_bytes());
-            h.update(k.as_bytes());
-            h.update(v.to_le_bytes());
-        }
-
-        h.update(self.market.last_rotation_tick.to_le_bytes());
-        h.update((self.market.available_seeds.len() as u32).to_le_bytes());
-        for s in &self.market.available_seeds {
-            h.update((s.len() as u32).to_le_bytes());
-            h.update(s.as_bytes());
-        }
-        h.update((self.market.price_modifiers.len() as u32).to_le_bytes());
-        for (k, &m) in &self.market.price_modifiers {
-            h.update((k.len() as u32).to_le_bytes());
-            h.update(k.as_bytes());
-            h.update(canonicalize_f64(m).to_bits().to_le_bytes());
-        }
-
-        let bytes = h.finalize();
-        Sha256Digest {
-            w0: u64::from_le_bytes(bytes[0..8].try_into().unwrap()),
-            w1: u64::from_le_bytes(bytes[8..16].try_into().unwrap()),
-            w2: u64::from_le_bytes(bytes[16..24].try_into().unwrap()),
-            w3: u64::from_le_bytes(bytes[24..32].try_into().unwrap()),
-        }
-    }
-}
-
-/// Canonical pre-order StructuredValue tree builder (sorts map keys in UTF-8 order).
-enum VTree {
-    Bool(bool),
-    S32(i32),
-    U32(u32),
-    U64(u64),
-    F64(f64),
-    Str(String),
-    Seq(Vec<VTree>),
-    Map(Vec<(String, VTree)>),
-}
-
-impl VTree {
-    fn map(entries: Vec<(&str, VTree)>) -> Self {
-        let mut owned: Vec<(String, VTree)> = entries
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v))
+    fn to_structured_state(&self) -> StructuredValue {
+        let plots_seq = self
+            .plots
+            .iter()
+            .map(|p| match &p.planted {
+                Some(pl) => VTree::map(vec![
+                    ("crop_id", VTree::Str(pl.crop_id.clone())),
+                    ("has_crop", VTree::Bool(true)),
+                    ("matured_notified", VTree::Bool(pl.matured_notified)),
+                    ("planted_at", VTree::U64(pl.planted_at)),
+                    ("ready_at", VTree::U64(pl.ready_at)),
+                ]),
+                None => VTree::map(vec![("has_crop", VTree::Bool(false))]),
+            })
             .collect();
-        owned.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-        VTree::Map(owned)
-    }
-
-    fn into_structured_value(self) -> StructuredValue {
-        let mut nodes = Vec::new();
-        self.emit(&mut nodes);
-        StructuredValue { nodes }
-    }
-
-    fn emit(self, out: &mut Vec<ValueNode>) -> u32 {
-        let idx = out.len() as u32;
-        out.push(ValueNode::Scalar(ScalarValue::NoneVal));
-        match self {
-            VTree::Bool(b) => out[idx as usize] = ValueNode::Scalar(ScalarValue::BoolVal(b)),
-            VTree::S32(v) => out[idx as usize] = ValueNode::Scalar(ScalarValue::S32Val(v)),
-            VTree::U32(v) => out[idx as usize] = ValueNode::Scalar(ScalarValue::U32Val(v)),
-            VTree::U64(v) => out[idx as usize] = ValueNode::Scalar(ScalarValue::U64Val(v)),
-            VTree::F64(v) => {
-                out[idx as usize] = ValueNode::Scalar(ScalarValue::F64Val(canonicalize_f64(v)))
-            }
-            VTree::Str(s) => out[idx as usize] = ValueNode::Scalar(ScalarValue::StrVal(s)),
-            VTree::Seq(items) => {
-                let mut children = Vec::with_capacity(items.len());
-                for item in items {
-                    children.push(item.emit(out));
-                }
-                out[idx as usize] = ValueNode::Sequence(children);
-            }
-            VTree::Map(mut entries) => {
-                entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-                let mut fields = Vec::with_capacity(entries.len());
-                for (k, v) in entries {
-                    let child_idx = v.emit(out);
-                    fields.push(FieldEntry {
-                        key: k,
-                        node_index: child_idx,
-                    });
-                }
-                out[idx as usize] = ValueNode::Mapping(fields);
-            }
-        }
-        idx
-    }
-}
-
-/// Helper readers over StructuredValue arenas.
-struct ArenaView<'a>(&'a StructuredValue);
-
-impl<'a> ArenaView<'a> {
-    fn get_field(&self, map_idx: u32, key: &str) -> Option<u32> {
-        let node = self.0.nodes.get(map_idx as usize)?;
-        if let ValueNode::Mapping(entries) = node {
-            entries
-                .binary_search_by(|e| e.key.as_bytes().cmp(key.as_bytes()))
-                .ok()
-                .map(|pos| entries[pos].node_index)
-        } else {
-            None
-        }
-    }
-
-    fn str_at(&self, idx: u32) -> Option<&'a str> {
-        match self.0.nodes.get(idx as usize)? {
-            ValueNode::Scalar(ScalarValue::StrVal(s)) => Some(s.as_str()),
-            _ => None,
-        }
-    }
-
-    fn u32_at(&self, idx: u32) -> Option<u32> {
-        match self.0.nodes.get(idx as usize)? {
-            ValueNode::Scalar(ScalarValue::U32Val(v)) => Some(*v),
-            ValueNode::Scalar(ScalarValue::S32Val(v)) if *v >= 0 => Some(*v as u32),
-            ValueNode::Scalar(ScalarValue::U64Val(v)) => u32::try_from(*v).ok(),
-            _ => None,
-        }
-    }
-
-    fn u64_at(&self, idx: u32) -> Option<u64> {
-        match self.0.nodes.get(idx as usize)? {
-            ValueNode::Scalar(ScalarValue::U64Val(v)) => Some(*v),
-            ValueNode::Scalar(ScalarValue::U32Val(v)) => Some(*v as u64),
-            ValueNode::Scalar(ScalarValue::S64Val(v)) if *v >= 0 => Some(*v as u64),
-            _ => None,
-        }
-    }
-
-    fn f64_at(&self, idx: u32) -> Option<f64> {
-        match self.0.nodes.get(idx as usize)? {
-            ValueNode::Scalar(ScalarValue::F64Val(v)) => Some(canonicalize_f64(*v)),
-            ValueNode::Scalar(ScalarValue::F32Val(v)) => Some(canonicalize_f64(*v as f64)),
-            _ => None,
-        }
-    }
-
-    fn bool_at(&self, idx: u32) -> Option<bool> {
-        match self.0.nodes.get(idx as usize)? {
-            ValueNode::Scalar(ScalarValue::BoolVal(b)) => Some(*b),
-            _ => None,
-        }
-    }
-
-    fn seq_at(&self, idx: u32) -> Option<&'a [u32]> {
-        match self.0.nodes.get(idx as usize)? {
-            ValueNode::Sequence(items) => Some(items.as_slice()),
-            _ => None,
-        }
-    }
-}
-
-fn empty_value() -> StructuredValue {
-    StructuredValue { nodes: Vec::new() }
-}
-
-fn reject(code: &str, message: impl Into<String>) -> DomainRejection {
-    DomainRejection {
-        code: code.to_string(),
-        message: message.into(),
-        details: empty_value(),
+        let seeds_seq = self
+            .seed_inventory
+            .iter()
+            .map(|(k, &v)| VTree::map(vec![("amount", VTree::U32(v)), ("id", VTree::Str(k.clone()))]))
+            .collect();
+        let crops_seq = self
+            .crop_inventory
+            .iter()
+            .map(|(k, &v)| VTree::map(vec![("amount", VTree::U32(v)), ("id", VTree::Str(k.clone()))]))
+            .collect();
+        let avail_seq = self
+            .market
+            .available_seeds
+            .iter()
+            .map(|s| VTree::Str(s.clone()))
+            .collect();
+        let mods_seq = self
+            .market
+            .price_modifiers
+            .iter()
+            .map(|(k, &m)| {
+                VTree::map(vec![
+                    ("id", VTree::Str(k.clone())),
+                    ("modifier", VTree::F64(canonicalize_f64(m))),
+                ])
+            })
+            .collect();
+        VTree::map(vec![
+            ("available_seeds", VTree::Seq(avail_seq)),
+            ("coins", VTree::U32(self.coins)),
+            ("crop_inventory", VTree::Seq(crops_seq)),
+            ("economy_applied", VTree::Bool(self.economy_applied_to_genesis)),
+            ("last_rotation_tick", VTree::U64(self.market.last_rotation_tick)),
+            ("plots", VTree::Seq(plots_seq)),
+            ("price_modifiers", VTree::Seq(mods_seq)),
+            (
+                "rng",
+                VTree::Seq(vec![
+                    VTree::U64(self.rng.s[0]),
+                    VTree::U64(self.rng.s[1]),
+                    VTree::U64(self.rng.s[2]),
+                    VTree::U64(self.rng.s[3]),
+                ]),
+            ),
+            ("seed_inventory", VTree::Seq(seeds_seq)),
+            ("session_id", VTree::Str(self.session_id.clone())),
+        ])
+        .into_structured_value()
     }
 }
 
@@ -1339,7 +1130,7 @@ impl Guest for TermFarmComponent {
     }
 
     fn compute_state_hash() -> Sha256Digest {
-        STATE.with(|cell| cell.borrow().compute_sha256())
+        STATE.with(|cell| hash_state(&cell.borrow().to_structured_state()))
     }
 
     fn export_state(tick: u64) -> Result<StateSnapshot, LifecycleFailure> {
@@ -1347,76 +1138,10 @@ impl Guest for TermFarmComponent {
             let mut sim = cell.borrow_mut();
             sim.current_tick = tick;
 
-            let plots_seq = sim
-                .plots
-                .iter()
-                .map(|p| match &p.planted {
-                    Some(pl) => VTree::map(vec![
-                        ("crop_id", VTree::Str(pl.crop_id.clone())),
-                        ("has_crop", VTree::Bool(true)),
-                        ("matured_notified", VTree::Bool(pl.matured_notified)),
-                        ("planted_at", VTree::U64(pl.planted_at)),
-                        ("ready_at", VTree::U64(pl.ready_at)),
-                    ]),
-                    None => VTree::map(vec![("has_crop", VTree::Bool(false))]),
-                })
-                .collect();
-
-            let seeds_seq = sim
-                .seed_inventory
-                .iter()
-                .map(|(k, &v)| VTree::map(vec![("amount", VTree::U32(v)), ("id", VTree::Str(k.clone()))]))
-                .collect();
-
-            let crops_seq = sim
-                .crop_inventory
-                .iter()
-                .map(|(k, &v)| VTree::map(vec![("amount", VTree::U32(v)), ("id", VTree::Str(k.clone()))]))
-                .collect();
-
-            let avail_seq = sim
-                .market
-                .available_seeds
-                .iter()
-                .map(|s| VTree::Str(s.clone()))
-                .collect();
-
-            let mods_seq = sim
-                .market
-                .price_modifiers
-                .iter()
-                .map(|(k, &m)| {
-                    VTree::map(vec![
-                        ("id", VTree::Str(k.clone())),
-                        ("modifier", VTree::F64(canonicalize_f64(m))),
-                    ])
-                })
-                .collect();
-
-            let structured_state = VTree::map(vec![
-                ("available_seeds", VTree::Seq(avail_seq)),
-                ("coins", VTree::U32(sim.coins)),
-                ("crop_inventory", VTree::Seq(crops_seq)),
-                ("economy_applied", VTree::Bool(sim.economy_applied_to_genesis)),
-                ("last_rotation_tick", VTree::U64(sim.market.last_rotation_tick)),
-                ("plots", VTree::Seq(plots_seq)),
-                ("price_modifiers", VTree::Seq(mods_seq)),
-                (
-                    "rng",
-                    VTree::Seq(vec![
-                        VTree::U64(sim.rng.s[0]),
-                        VTree::U64(sim.rng.s[1]),
-                        VTree::U64(sim.rng.s[2]),
-                        VTree::U64(sim.rng.s[3]),
-                    ]),
-                ),
-                ("seed_inventory", VTree::Seq(seeds_seq)),
-                ("session_id", VTree::Str(sim.session_id.clone())),
-            ])
-            .into_structured_value();
+            let structured_state = sim.to_structured_state();
 
             let schedule = sim.compute_schedule(tick);
-            let state_digest = sim.compute_sha256();
+            let state_digest = hash_state(&structured_state);
 
             Ok(StateSnapshot {
                 schema_version: Semver {

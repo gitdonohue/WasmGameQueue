@@ -156,46 +156,19 @@ public sealed class GuestLogicExportsImpl : IGuestLogicExports
     public static Result<Types.CommandOutcome, Types.DomainRejection> ApplyCommand(Types.DomainCommand cmd) =>
         Commands.Apply(_sim, cmd);
 
-    public static Types.Sha256Digest ComputeStateHash() => _sim.ComputeSha256();
+    public static Types.Sha256Digest ComputeStateHash() => StateHash.Of(_sim.ToStructuredState());
 
     public static Result<Types.StateSnapshot, Types.LifecycleFailure> ExportState(ulong tick)
     {
         FarmSimulation sim = _sim;
         sim.CurrentTick = tick;
-
-        IEnumerable<VTree> plots = sim.Plots.Select(p => p.Planted is { } pl
-            ? VTree.Map(
-                ("crop_id", VTree.Str(pl.CropId)),
-                ("has_crop", VTree.Bool(true)),
-                ("matured_notified", VTree.Bool(pl.MaturedNotified)),
-                ("planted_at", VTree.U64(pl.PlantedAt)),
-                ("ready_at", VTree.U64(pl.ReadyAt)))
-            : VTree.Map(("has_crop", VTree.Bool(false))));
-
-        static IEnumerable<VTree> Inventory(SortedDictionary<string, uint> inv) =>
-            inv.Select(kv => VTree.Map(("amount", VTree.U32(kv.Value)), ("id", VTree.Str(kv.Key))));
-
-        IEnumerable<VTree> mods = sim.Market.PriceModifiers.Select(kv => VTree.Map(
-            ("id", VTree.Str(kv.Key)),
-            ("modifier", VTree.F64(kv.Value))));
-
-        Types.StructuredValue state = VTree.Map(
-            ("available_seeds", VTree.Seq(sim.Market.AvailableSeeds.Select(VTree.Str))),
-            ("coins", VTree.U32(sim.Coins)),
-            ("crop_inventory", VTree.Seq(Inventory(sim.CropInventory))),
-            ("economy_applied", VTree.Bool(sim.EconomyAppliedToGenesis)),
-            ("last_rotation_tick", VTree.U64(sim.Market.LastRotationTick)),
-            ("plots", VTree.Seq(plots)),
-            ("price_modifiers", VTree.Seq(mods)),
-            ("rng", VTree.Seq(sim.Rng.S.Select(VTree.U64))),
-            ("seed_inventory", VTree.Seq(Inventory(sim.SeedInventory))),
-            ("session_id", VTree.Str(sim.SessionId))).ToStructuredValue();
+        Types.StructuredValue state = sim.ToStructuredState();
 
         return Result<Types.StateSnapshot, Types.LifecycleFailure>.Ok(new Types.StateSnapshot(
             new Types.Semver(1, 0, 0),
             tick,
             sim.ComputeSchedule(tick),
-            sim.ComputeSha256(),
+            StateHash.Of(state),
             state,
             []));
     }

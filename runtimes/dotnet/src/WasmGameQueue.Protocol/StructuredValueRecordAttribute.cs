@@ -4,7 +4,9 @@ namespace WasmGameQueue.Protocol;
 /// Marks a <c>partial</c> record, class, or struct as a view over a <see cref="StructuredValue"/> mapping.
 /// The <c>WasmGameQueue.Protocol.Generators</c> source generator emits
 /// <c>static T FromStructuredValue(StructuredValue)</c> and <c>static T FromStructuredValue(StructuredValueReader)</c>
-/// that read each constructor parameter from the field named after it in <c>snake_case</c>.
+/// that read each constructor parameter from the field named after it in <c>snake_case</c>, plus
+/// <c>ToValueTree()</c> and <c>ToStructuredValue()</c> that write them back when each parameter has a
+/// matching public property.
 /// </summary>
 /// <remarks>
 /// Supported parameter types: <c>bool</c>, <c>int</c>, <c>long</c>, <c>uint</c>, <c>ulong</c>, <c>double</c>,

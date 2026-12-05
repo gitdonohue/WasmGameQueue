@@ -268,62 +268,35 @@ internal sealed class FarmSimulation
             ("total_seeds", VTree.U32(totalSeeds))).ToStructuredValue();
     }
 
-    public Types.Sha256Digest ComputeSha256()
+    /// <summary>Canonical persisted state; also the input of the state hash.</summary>
+    public Types.StructuredValue ToStructuredState()
     {
-        var h = new Sha256();
-        h.Update("TERMFARM2-STATE\u0001"u8);
-        h.UpdateString(SessionId);
-        foreach (ulong word in Rng.S) h.UpdateU64(word);
-        h.UpdateU32(Coins);
-        h.UpdateU64(CurrentTick);
-        h.UpdateByte(EconomyAppliedToGenesis ? (byte)1 : (byte)0);
+        IEnumerable<VTree> plots = Plots.Select(p => p.Planted is { } pl
+            ? VTree.Map(
+                ("crop_id", VTree.Str(pl.CropId)),
+                ("has_crop", VTree.Bool(true)),
+                ("matured_notified", VTree.Bool(pl.MaturedNotified)),
+                ("planted_at", VTree.U64(pl.PlantedAt)),
+                ("ready_at", VTree.U64(pl.ReadyAt)))
+            : VTree.Map(("has_crop", VTree.Bool(false))));
 
-        h.UpdateU32((uint)Plots.Count);
-        foreach (PlotState plot in Plots)
-        {
-            if (plot.Planted is { } p)
-            {
-                h.UpdateByte(1);
-                h.UpdateString(p.CropId);
-                h.UpdateU64(p.PlantedAt);
-                h.UpdateU64(p.ReadyAt);
-                h.UpdateByte(p.MaturedNotified ? (byte)1 : (byte)0);
-            }
-            else
-            {
-                h.UpdateByte(0);
-            }
-        }
+        static IEnumerable<VTree> Inventory(SortedDictionary<string, uint> inv) =>
+            inv.Select(kv => VTree.Map(("amount", VTree.U32(kv.Value)), ("id", VTree.Str(kv.Key))));
 
-        h.UpdateU32((uint)SeedInventory.Count);
-        foreach ((string k, uint v) in SeedInventory)
-        {
-            h.UpdateString(k);
-            h.UpdateU32(v);
-        }
+        IEnumerable<VTree> mods = Market.PriceModifiers.Select(kv => VTree.Map(
+            ("id", VTree.Str(kv.Key)),
+            ("modifier", VTree.F64(kv.Value))));
 
-        h.UpdateU32((uint)CropInventory.Count);
-        foreach ((string k, uint v) in CropInventory)
-        {
-            h.UpdateString(k);
-            h.UpdateU32(v);
-        }
-
-        h.UpdateU64(Market.LastRotationTick);
-        h.UpdateU32((uint)Market.AvailableSeeds.Count);
-        foreach (string s in Market.AvailableSeeds) h.UpdateString(s);
-        h.UpdateU32((uint)Market.PriceModifiers.Count);
-        foreach ((string k, double m) in Market.PriceModifiers)
-        {
-            h.UpdateString(k);
-            h.UpdateU64(BitConverter.DoubleToUInt64Bits(Numeric.CanonicalizeF64(m)));
-        }
-
-        byte[] bytes = h.Finish();
-        return new Types.Sha256Digest(
-            System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(0, 8)),
-            System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(8, 8)),
-            System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(16, 8)),
-            System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(24, 8)));
+        return VTree.Map(
+            ("available_seeds", VTree.Seq(Market.AvailableSeeds.Select(VTree.Str))),
+            ("coins", VTree.U32(Coins)),
+            ("crop_inventory", VTree.Seq(Inventory(CropInventory))),
+            ("economy_applied", VTree.Bool(EconomyAppliedToGenesis)),
+            ("last_rotation_tick", VTree.U64(Market.LastRotationTick)),
+            ("plots", VTree.Seq(plots)),
+            ("price_modifiers", VTree.Seq(mods)),
+            ("rng", VTree.Seq(Rng.S.Select(VTree.U64))),
+            ("seed_inventory", VTree.Seq(Inventory(SeedInventory))),
+            ("session_id", VTree.Str(SessionId))).ToStructuredValue();
     }
 }
