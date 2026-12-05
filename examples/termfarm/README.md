@@ -1,9 +1,17 @@
 # TermFarm — WasmGameQueue Example Game
 
-An end-to-end idle farming game built on **WasmGameQueue**, adapting the game mechanics and crop/market balance of [**indium114/termfarm**](https://github.com/indium114/termfarm) into a multi-language WebAssembly Component architecture where **100% of game logic and static balance data resides in Rust (`examples/termfarm/gamelogic/`)**:
+An end-to-end idle farming game built on **WasmGameQueue**, adapting the game mechanics and crop/market balance of [**indium114/termfarm**](https://github.com/indium114/termfarm) into a multi-language WebAssembly Component architecture. **All game logic and static balance data is written in Rust (`examples/termfarm/gamelogic/`)**. The front-ends use several languages, and each one hosts the same `.wasm` artifact. [`termfarm2`](../termfarm2/README.md) is the same game with the logic written in C#.
+
+| Part | Language | Location |
+| --- | --- | --- |
+| Game logic (WebAssembly Component) | **Rust** (`wit-bindgen`, `wasm32-unknown-unknown`) | `gamelogic/logic` |
+| Static balance data + live-ops overlays | **Rust** | `gamelogic/data` |
+| Terminal UI on the Rust runtime | Rust + ratatui | `rust/` |
+| Terminal UI on the .NET runtime | C# + Termina | `dotnet/src/TermFarm.Cli` |
+| Desktop UI on the .NET runtime | C# + WinUI 3 | `dotnet/src/TermFarm.App` |
 
 - **Guest Game Logic (`examples/termfarm/gamelogic/logic/`)**: Authored in **Rust** (`wasm32-unknown-unknown` + `wit-bindgen`) implementing [`wit/game-queue.wit`](../../wit/game-queue.wit) (`wasm-game-queue:core@0.1.0`) with zero ambient WASI or host function imports, compiled into [`artifacts/termfarm_logic.wasm`](artifacts/termfarm_logic.wasm). Computes all simulation rules, derived market/barn metrics, and deterministic domain event messages.
-- **Rust-Authored Static Data Packs (`examples/termfarm/gamelogic/data/`)**: All 13 `termfarm` crops (`wheat`, `carrot`, `corn`, `potato`, `tomato`, `strawberry`, `grape`, `watermelon`, `broccoli`, `avocado`, `mango`, `cantaloupe`, `lemon`), economy/plot/market parameters, and the **Harvest Festival** `DataLoadMode.Overlay` live-ops patch (adding `🎃 pumpkin` and seasonal prices) are authored in Rust and compiled by `gamelogic/packager/` into canonical binary `.wgqv` `StructuredValue` packs + [`artifacts/catalog.json`](artifacts/catalog.json). The `.NET` host contains zero game balance data and loads packs in-band via `LoadStaticData` queue commands with SHA-256 verification.
+- **Rust-Authored Static Data Packs (`examples/termfarm/gamelogic/data/`)**: All 13 `termfarm` crops (`wheat`, `carrot`, `corn`, `potato`, `tomato`, `strawberry`, `grape`, `watermelon`, `broccoli`, `avocado`, `mango`, `cantaloupe`, `lemon`), economy/plot/market parameters, and the **Harvest Festival** `DataLoadMode.Overlay` live-ops patch (adding `🎃 pumpkin` and seasonal prices) are authored in Rust and compiled by `gamelogic/packager/` into canonical binary `.wgqv` `StructuredValue` packs + [`artifacts/catalog.json`](artifacts/catalog.json). Neither the .NET nor the Rust host contains any game balance data. Both hosts load packs in-band via `LoadStaticData` queue commands with SHA-256 verification.
 - **Next-Event Sparse Fast-Forwarding**: Every command and autonomous step returns `event-schedule::after-ticks(delta)` pointing to the earliest maturing crop or autonomous market rotation. Live 1 Hz client ticks make **zero** WASM calls on idle seconds, and server validation replays hours of offline play in milliseconds.
 - **Cross-Platform Terminal UI CLI (`examples/termfarm/dotnet/src/TermFarm.Cli/`)**: `.NET 10` reactive Terminal UI built with [**Termina**](https://github.com/Aaronontheweb/termina) (`ReactiveViewModel` + `ReactivePage` + `ProgressBarNode`), featuring **Farm**, **Inventory**, **Market**, and **Queue & Server Validation** tabs, full keyboard controls, time-warp shortcuts, and shared `.wgqi` autosave persistence.
 - **Rust Terminal UI CLI (`examples/termfarm/rust/`)**: A 100% Rust host + front-end over [`runtimes/rust`](../../runtimes/rust), built with **ratatui**, with the same tabs and keys as the Termina CLI. `crates/client` (`termfarm-client`) is the game-data-free session controller; `crates/cli` (`termfarm-cli`, binary `termfarm`) is the TUI. Its `InitSession` profile matches the .NET client, so `.wgqi` archives replay identically on either host.
@@ -45,7 +53,7 @@ Or run `examples/termfarm/run-rust-cli.bat`. Same options as above, plus `--arti
 dotnet run --project examples/termfarm/dotnet/src/TermFarm.App/TermFarm.App.csproj
 ```
 
-### Run End-to-End Integration Tests (Rust WASM Component + Static Data Packs + .NET Runtime + Termina TUI)
+### Run End-to-End Integration Tests (Rust WASM Component on the .NET Runtime)
 
 ```powershell
 dotnet test examples/termfarm/dotnet/tests/TermFarm.Tests/TermFarm.Tests.csproj

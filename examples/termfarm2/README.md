@@ -1,13 +1,14 @@
-# TermFarm2 - WasmGameQueue Example Game (Languages Inverted)
+# TermFarm2 - WasmGameQueue Example Game (C# Game Logic)
 
-`termfarm2` is the mirror image of [`termfarm`](../termfarm/README.md). Same game (the mechanics and balance of [**indium114/termfarm**](https://github.com/indium114/termfarm)), same [`wit/game-queue.wit`](../../wit/game-queue.wit) contract, but the languages are swapped:
+`termfarm2` is the same game as [`termfarm`](../termfarm/README.md) (the mechanics and balance of [**indium114/termfarm**](https://github.com/indium114/termfarm)) with the same [`wit/game-queue.wit`](../../wit/game-queue.wit) contract. The difference is the language of the game logic: `termfarm` writes it in **Rust**, `termfarm2` writes it in **C#**. In both examples the front-ends use several languages and host the same `.wasm` artifact.
 
-| Concern | `termfarm` | `termfarm2` |
+| Part | `termfarm` | `termfarm2` |
 | --- | --- | --- |
-| Game logic (WebAssembly Component) | Rust (`wit-bindgen`, `wasm32-unknown-unknown`) | **C#** (`componentize-dotnet`, NativeAOT-LLVM, `wasi-wasm`) |
-| Static balance data + live-ops overlays | Rust (`gamelogic/data`) | **C#** (`gamelogic/data`) |
-| Host runtime | .NET (`runtimes/dotnet`) | **Rust** (`runtimes/rust`) |
-| CLI front-end | .NET + Termina | **Rust + ratatui** |
+| Game logic (WebAssembly Component) | **Rust** (`wit-bindgen`, `wasm32-unknown-unknown`) | **C#** (`componentize-dotnet`, NativeAOT-LLVM, `wasi-wasm`) |
+| Static balance data + live-ops overlays | **Rust** (`gamelogic/data`) | **C#** (`gamelogic/data`) |
+| Terminal UI on the Rust runtime | Rust + ratatui | Rust + ratatui |
+| Terminal UI on the .NET runtime | C# + Termina | C# + Termina |
+| Desktop UI on the .NET runtime | C# + WinUI 3 | - |
 
 ```text
 examples/termfarm2/
@@ -17,9 +18,13 @@ examples/termfarm2/
     packager/                TermFarm2.Packager -> artifacts/ (wasm + data/*.wgqv + catalog.json)
     build.ps1                Build everything end to end
   artifacts/                 Pre-built, digest-verified artifacts (checked in)
-  rust/                      100% Rust: host + front-end
+  rust/                      Rust front-end on runtimes/rust
     crates/client/           termfarm2-client  - game-data-free session controller over runtimes/rust
     crates/cli/              termfarm2-cli     - ratatui terminal UI (binary: `termfarm2`)
+  dotnet/                    .NET front-end on runtimes/dotnet
+    src/TermFarm2.Client/    game-data-free session controller
+    src/TermFarm2.Cli/       Termina terminal UI
+    src/TermFarm2.Logic.InProcess/  in-process build of the C# guest, for debugging
 ```
 
 ## How the C# guest works
