@@ -8,13 +8,15 @@ Game logic can be authored in multiple languages (Rust, C#, C/C++, Go, etc.) whi
 
 The primary use case is **authoritative server-side validation of offline play sessions** for Games-as-a-Service (GaaS). Both **game logic** (`.wasm` components) and **static balance data** are delivered as in-band commands within the queue itself—keeping the host runtime completely game-agnostic and enabling deterministic live-ops logic and data updates mid-session. To make replaying sparse offline sessions fast, guest logic is required by the WIT interface to return the **number of ticks until the next autonomous event** (`event-schedule`), allowing replay engines to jump directly across idle tick spans without stepping single ticks.
 
+**▶ [Play TermFarm in your browser](https://gitdonohue.github.io/WasmGameQueue/termfarm/)**: the example game running on the browser runtime ([all web examples](https://gitdonohue.github.io/WasmGameQueue/)).
+
 ---
 
 ## Documentation Index
 
 - **[System Architecture (`docs/architecture.md`)](docs/architecture.md)** — Full architectural specification covering topology, host/guest component blocks, next-event horizon fast-forwarding, the flat `structured-value` arena, lifecycle & GaaS live-ops protocols, offline validation security, and cross-runtime determinism rules.
 - **[Host/Guest WIT Contract (`wit/game-queue.wit`)](wit/game-queue.wit)** — WebAssembly Component Model interface (`wasm-game-queue:core@0.1.0`) defining the zero-import `game-component` world, mandatory `event-schedule` returns, and Canonical ABI types.
-- **[TermFarm Example Game (`examples/termfarm/`)](examples/termfarm/README.md)** — Full idle farming game based on [`indium114/termfarm`](https://github.com/indium114/termfarm): **Rust** game logic & canonical static data packs (`examples/termfarm/gamelogic/`), played through front-ends in several languages: a Rust [`ratatui`](https://ratatui.rs) CLI on the Rust runtime, a .NET [`Termina`](https://github.com/Aaronontheweb/termina) CLI and a `.NET 10` Windows App SDK (WinUI 3) desktop UI on the .NET runtime, all with time-warp and one-click server replay validation.
+- **[TermFarm Example Game (`examples/termfarm/`)](examples/termfarm/README.md)** — Full idle farming game based on [`indium114/termfarm`](https://github.com/indium114/termfarm): **Rust** game logic & canonical static data packs (`examples/termfarm/gamelogic/`), played through front-ends in several languages: a Rust [`ratatui`](https://ratatui.rs) CLI on the Rust runtime, a .NET [`Termina`](https://github.com/Aaronontheweb/termina) CLI and a `.NET 10` Windows App SDK (WinUI 3) desktop UI on the .NET runtime, and a [web UI on the browser runtime](https://gitdonohue.github.io/WasmGameQueue/termfarm/) (`examples/termfarm/web/`), all with time-warp and one-click server replay validation.
 - **[TermFarm2 Example Game (`examples/termfarm2/`)](examples/termfarm2/README.md)** — The same game with **C#** game logic and static data (NativeAOT-LLVM WebAssembly Component), played through a **Rust** [`ratatui`](https://ratatui.rs) CLI on the Rust runtime or a **.NET** Termina CLI on the .NET runtime.
 
 ---
