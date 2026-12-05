@@ -3,6 +3,7 @@
 //! ```text
 //! wit-model-gen <model.wit> [--interface <name>] [--check]
 //!     [--rust <out.rs> [--rust-protocol <path>]]
+//!     [--rust-guest <out.rs> [--rust-guest-crate <path>]]
 //!     [--csharp-guest <out.cs> --guest-namespace <ns>]
 //!     [--csharp-host <out.cs> --host-namespace <ns>]
 //! ```
@@ -20,6 +21,8 @@ struct Args {
     check: bool,
     rust: Option<PathBuf>,
     rust_protocol: String,
+    rust_guest: Option<PathBuf>,
+    rust_guest_crate: String,
     guest: Option<(PathBuf, String)>,
     host: Option<(PathBuf, String)>,
 }
@@ -30,6 +33,8 @@ fn parse_args() -> Result<Args> {
     let mut check = false;
     let mut rust = None;
     let mut rust_protocol = "wasm_game_queue_protocol".to_string();
+    let mut rust_guest = None;
+    let mut rust_guest_crate = "wasm_game_queue_guest".to_string();
     let mut guest_out = None;
     let mut guest_ns = None;
     let mut host_out = None;
@@ -43,6 +48,8 @@ fn parse_args() -> Result<Args> {
             "--check" => check = true,
             "--rust" => rust = Some(PathBuf::from(value()?)),
             "--rust-protocol" => rust_protocol = value()?,
+            "--rust-guest" => rust_guest = Some(PathBuf::from(value()?)),
+            "--rust-guest-crate" => rust_guest_crate = value()?,
             "--csharp-guest" => guest_out = Some(PathBuf::from(value()?)),
             "--guest-namespace" => guest_ns = Some(value()?),
             "--csharp-host" => host_out = Some(PathBuf::from(value()?)),
@@ -77,6 +84,8 @@ fn parse_args() -> Result<Args> {
         check,
         rust,
         rust_protocol,
+        rust_guest,
+        rust_guest_crate,
         guest: pair(guest_out, guest_ns, "guest")?,
         host: pair(host_out, host_ns, "host")?,
     })
@@ -101,7 +110,18 @@ fn run() -> Result<()> {
     let mut outputs: Vec<(PathBuf, String)> = Vec::new();
     if let Some(path) = &args.rust {
         let opts = rust_gen::RustOptions {
-            protocol: args.rust_protocol.clone(),
+            flavor: rust_gen::RustFlavor::Host {
+                protocol: args.rust_protocol.clone(),
+            },
+            source: source.clone(),
+        };
+        outputs.push((path.clone(), rust_gen::emit(&model, &opts)));
+    }
+    if let Some(path) = &args.rust_guest {
+        let opts = rust_gen::RustOptions {
+            flavor: rust_gen::RustFlavor::Guest {
+                krate: args.rust_guest_crate.clone(),
+            },
             source: source.clone(),
         };
         outputs.push((path.clone(), rust_gen::emit(&model, &opts)));
@@ -120,7 +140,9 @@ fn run() -> Result<()> {
         }
     }
     if outputs.is_empty() {
-        bail!("nothing to generate: pass --rust, --csharp-guest and/or --csharp-host");
+        bail!(
+            "nothing to generate: pass --rust, --rust-guest, --csharp-guest and/or --csharp-host"
+        );
     }
 
     let mut stale = Vec::new();

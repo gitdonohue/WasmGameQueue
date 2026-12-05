@@ -7,6 +7,8 @@ Options:
   --rust <out.rs>             Write Rust codecs
   --rust-protocol <path>      Module exporting StructuredValue and ValueTree
                               (default: wasm_game_queue_protocol)
+  --rust-guest <out.rs>       Write Rust codecs for a guest component (wasm-game-queue-guest)
+  --rust-guest-crate <path>   Path of the guest helper crate (default: wasm_game_queue_guest)
   --csharp-guest <out.cs>     Write C# codecs for a guest component (WasmGameQueue.Guest)
   --guest-namespace <ns>      Namespace of the guest codecs
   --csharp-host <out.cs>      Write C# codecs for .NET hosts (WasmGameQueue.Protocol)

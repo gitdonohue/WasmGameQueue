@@ -17,6 +17,14 @@ use wasm_game_queue_guest::{
     ArenaView, DeterministicRng, VTree, canonicalize_f64, hash_state, reject,
 };
 
+#[path = "model.generated.rs"]
+mod model;
+
+use model::{
+    Command, CropHarvested, CropMatured, CropPlanted, CropSold, Event, FarmView, MarketListingView,
+    MarketRotated, PlotPurchased, PlotView, SeedBought, CropStackView, SeedStackView,
+};
+
 
 #[derive(Clone, Debug)]
 struct CropDef {
@@ -211,8 +219,8 @@ impl FarmSimulation {
         }
     }
 
-    fn build_farm_view(&self, now_tick: u64, action_message: String) -> StructuredValue {
-        let mut plots_trees = Vec::with_capacity(self.plots.len());
+    fn build_farm_view(&self, now_tick: u64, action_message: String) -> FarmView {
+        let mut plots = Vec::with_capacity(self.plots.len());
         let mut ready_count = 0u32;
         let mut growing_count = 0u32;
 
@@ -224,7 +232,6 @@ impl FarmSimulation {
                         .get(&p.crop_id)
                         .map(|c| c.icon.as_str())
                         .unwrap_or("🌱");
-                    let grow_time = p.ready_at.saturating_sub(p.planted_at);
                     let is_ready = now_tick >= p.ready_at;
                     if is_ready {
                         ready_count += 1;
@@ -232,42 +239,41 @@ impl FarmSimulation {
                         growing_count += 1;
                     }
 
-                    plots_trees.push(VTree::map(vec![
-                        ("crop_id", VTree::Str(p.crop_id.clone())),
-                        ("grow_time", VTree::U64(grow_time)),
-                        ("icon", VTree::Str(icon.to_string())),
-                        ("index", VTree::U32(idx as u32)),
-                        ("is_empty", VTree::Bool(false)),
-                        ("is_ready", VTree::Bool(is_ready)),
-                        ("planted_at", VTree::U64(p.planted_at)),
-                        ("ready_at", VTree::U64(p.ready_at)),
-                    ]));
+                    plots.push(PlotView {
+                        index: idx as u32,
+                        is_empty: false,
+                        is_ready,
+                        crop_id: Some(p.crop_id.clone()),
+                        icon: Some(icon.to_string()),
+                        planted_at: Some(p.planted_at),
+                        ready_at: Some(p.ready_at),
+                        grow_time: Some(p.ready_at.saturating_sub(p.planted_at)),
+                    });
                 }
-                None => {
-                    plots_trees.push(VTree::map(vec![
-                        ("index", VTree::U32(idx as u32)),
-                        ("is_empty", VTree::Bool(true)),
-                        ("is_ready", VTree::Bool(false)),
-                    ]));
-                }
+                None => plots.push(PlotView {
+                    index: idx as u32,
+                    is_empty: true,
+                    is_ready: false,
+                    ..PlotView::default()
+                }),
             }
         }
 
-        let mut seed_trees = Vec::new();
+        let mut seeds = Vec::new();
         let mut total_seeds = 0u32;
         for (id, &qty) in &self.seed_inventory {
             if qty > 0 {
                 total_seeds += qty;
                 let icon = self.crops.get(id).map(|c| c.icon.as_str()).unwrap_or("🌱");
-                seed_trees.push(VTree::map(vec![
-                    ("amount", VTree::U32(qty)),
-                    ("icon", VTree::Str(icon.to_string())),
-                    ("id", VTree::Str(id.clone())),
-                ]));
+                seeds.push(SeedStackView {
+                    id: id.clone(),
+                    icon: icon.to_string(),
+                    amount: qty,
+                });
             }
         }
 
-        let mut crop_trees = Vec::new();
+        let mut crops = Vec::new();
         let mut total_crops = 0u32;
         let mut total_barn_value = 0u32;
         for (id, &qty) in &self.crop_inventory {
@@ -277,17 +283,17 @@ impl FarmSimulation {
                 let sell = self.sell_price(id).unwrap_or(0);
                 let total_value = sell.saturating_mul(qty);
                 total_barn_value = total_barn_value.saturating_add(total_value);
-                crop_trees.push(VTree::map(vec![
-                    ("amount", VTree::U32(qty)),
-                    ("icon", VTree::Str(icon.to_string())),
-                    ("id", VTree::Str(id.clone())),
-                    ("total_sell_value", VTree::U32(total_value)),
-                    ("unit_sell_price", VTree::U32(sell)),
-                ]));
+                crops.push(CropStackView {
+                    id: id.clone(),
+                    icon: icon.to_string(),
+                    amount: qty,
+                    unit_sell_price: sell,
+                    total_sell_value: total_value,
+                });
             }
         }
 
-        let mut market_trees = Vec::new();
+        let mut market_listings = Vec::new();
         for seed_id in &self.market.available_seeds {
             if let Some(crop) = self.crops.get(seed_id) {
                 let modifier = self
@@ -298,70 +304,60 @@ impl FarmSimulation {
                     .unwrap_or(1.0);
                 let buy = self.buy_price(seed_id).unwrap_or(crop.base_buy_price);
                 let sell = self.sell_price(seed_id).unwrap_or(crop.base_sell_price);
-                let profit_per_seed =
-                    (sell as i64 - buy as i64).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-                let trend_percent = ((modifier - 1.0) * 100.0).round() as i32;
-                let is_modified = buy != crop.base_buy_price || sell != crop.base_sell_price;
 
-                market_trees.push(VTree::map(vec![
-                    ("base_buy_price", VTree::U32(crop.base_buy_price)),
-                    ("base_sell_price", VTree::U32(crop.base_sell_price)),
-                    ("buy_price", VTree::U32(buy)),
-                    ("grow_time", VTree::U64(crop.grow_time)),
-                    ("icon", VTree::Str(crop.icon.clone())),
-                    ("id", VTree::Str(crop.id.clone())),
-                    ("is_modified", VTree::Bool(is_modified)),
-                    ("modifier", VTree::F64(canonicalize_f64(modifier))),
-                    ("profit_per_seed", VTree::S32(profit_per_seed)),
-                    ("sell_price", VTree::U32(sell)),
-                    ("trend_percent", VTree::S32(trend_percent)),
-                ]));
+                market_listings.push(MarketListingView {
+                    id: crop.id.clone(),
+                    icon: crop.icon.clone(),
+                    base_buy_price: crop.base_buy_price,
+                    base_sell_price: crop.base_sell_price,
+                    buy_price: buy,
+                    sell_price: sell,
+                    grow_time: crop.grow_time,
+                    modifier: canonicalize_f64(modifier),
+                    profit_per_seed: (sell as i64 - buy as i64)
+                        .clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+                    trend_percent: ((modifier - 1.0) * 100.0).round() as i32,
+                    is_modified: buy != crop.base_buy_price || sell != crop.base_sell_price,
+                });
             }
         }
 
-        let next_rotation_tick = if !self.crops.is_empty() && self.economy.market_rotation_ticks > 0 {
-            self.market
-                .last_rotation_tick
-                .saturating_add(self.economy.market_rotation_ticks)
-        } else {
-            0
-        };
+        let next_market_rotation_tick =
+            if !self.crops.is_empty() && self.economy.market_rotation_ticks > 0 {
+                self.market
+                    .last_rotation_tick
+                    .saturating_add(self.economy.market_rotation_ticks)
+            } else {
+                0
+            };
         let next_plot_price = self.next_plot_price();
         let market_trend = self.market_trend();
-        let market_trend_percent = (market_trend * 100.0).round() as i32;
 
-        VTree::map(vec![
-            ("action_message", VTree::Str(action_message)),
-            ("can_buy_plot", VTree::Bool(self.coins >= next_plot_price)),
-            (
-                "can_rotate_market",
-                VTree::Bool(self.coins >= self.economy.manual_rotate_cost),
-            ),
-            ("coins", VTree::U32(self.coins)),
-            ("crop_catalog_size", VTree::U32(self.crops.len() as u32)),
-            ("crops", VTree::Seq(crop_trees)),
-            ("growing_crops", VTree::U32(growing_count)),
-            ("manual_rotate_cost", VTree::U32(self.economy.manual_rotate_cost)),
-            ("market_listings", VTree::Seq(market_trees)),
-            ("market_rotation_ticks", VTree::U64(self.economy.market_rotation_ticks)),
-            ("market_trend", VTree::F64(market_trend)),
-            ("market_trend_percent", VTree::S32(market_trend_percent)),
-            ("next_market_rotation_tick", VTree::U64(next_rotation_tick)),
-            ("next_plot_price", VTree::U32(next_plot_price)),
-            (
-                "plot_price_growth",
-                VTree::F64(canonicalize_f64(self.economy.plot_price_growth)),
-            ),
-            ("plots", VTree::Seq(plots_trees)),
-            ("ready_to_harvest", VTree::U32(ready_count)),
-            ("seeds", VTree::Seq(seed_trees)),
-            ("tick", VTree::U64(now_tick)),
-            ("total_barn_value", VTree::U32(total_barn_value)),
-            ("total_crops", VTree::U32(total_crops)),
-            ("total_plots", VTree::U32(self.plots.len() as u32)),
-            ("total_seeds", VTree::U32(total_seeds)),
-        ])
-        .into_structured_value()
+        FarmView {
+            tick: now_tick,
+            coins: self.coins,
+            total_plots: self.plots.len() as u32,
+            ready_to_harvest: ready_count,
+            growing_crops: growing_count,
+            total_seeds,
+            total_crops,
+            total_barn_value,
+            next_plot_price,
+            plot_price_growth: canonicalize_f64(self.economy.plot_price_growth),
+            can_buy_plot: self.coins >= next_plot_price,
+            manual_rotate_cost: self.economy.manual_rotate_cost,
+            can_rotate_market: self.coins >= self.economy.manual_rotate_cost,
+            crop_catalog_size: self.crops.len() as u32,
+            market_trend,
+            market_trend_percent: (market_trend * 100.0).round() as i32,
+            market_rotation_ticks: self.economy.market_rotation_ticks,
+            next_market_rotation_tick,
+            action_message,
+            plots,
+            seeds,
+            crops,
+            market_listings,
+        }
     }
 
     fn to_structured_state(&self) -> StructuredValue {
@@ -430,6 +426,13 @@ impl FarmSimulation {
     }
 }
 
+fn emit(event: Event) -> DomainEvent {
+    DomainEvent {
+        event_kind: event.kind().to_string(),
+        payload: event.payload(),
+    }
+}
+
 thread_local! {
     static STATE: RefCell<FarmSimulation> = RefCell::new(FarmSimulation::default());
 }
@@ -473,70 +476,27 @@ impl Guest for TermFarmComponent {
         STATE.with(|cell| {
             let mut sim = cell.borrow_mut();
             sim.current_tick = clock.tick;
-            let view = ArenaView(&pack.payload);
-
             match pack.namespace.as_str() {
                 "termfarm.crops" => {
+                    let catalog = model::CropCatalog::decode(&pack.payload).map_err(|err| {
+                        LifecycleFailure {
+                            code: "InvalidCropsPayload".to_string(),
+                            message: err.to_string(),
+                        }
+                    })?;
+
                     if pack.mode == DataLoadMode::ReplaceAll {
                         sim.crops.clear();
                     }
-
-                    let Some(list_idx) = view.get_field(0, "crops").or(Some(0)) else {
-                        return Err(LifecycleFailure {
-                            code: "InvalidCropsPayload".to_string(),
-                            message: "Missing crops sequence.".to_string(),
-                        });
-                    };
-
-                    let Some(items) = view.seq_at(list_idx) else {
-                        return Err(LifecycleFailure {
-                            code: "InvalidCropsPayload".to_string(),
-                            message: "Expected sequence of crop records.".to_string(),
-                        });
-                    };
-
-                    for &item_idx in items {
-                        let id = view
-                            .get_field(item_idx, "id")
-                            .and_then(|i| view.str_at(i))
-                            .ok_or_else(|| LifecycleFailure {
-                                code: "InvalidCropRecord".to_string(),
-                                message: "Crop missing 'id'.".to_string(),
-                            })?;
-                        let icon = view
-                            .get_field(item_idx, "icon")
-                            .and_then(|i| view.str_at(i))
-                            .unwrap_or("🌱");
-                        let grow_time = view
-                            .get_field(item_idx, "grow_time")
-                            .and_then(|i| view.u64_at(i))
-                            .ok_or_else(|| LifecycleFailure {
-                                code: "InvalidCropRecord".to_string(),
-                                message: format!("Crop '{id}' missing 'grow_time'."),
-                            })?;
-                        let base_buy_price = view
-                            .get_field(item_idx, "base_buy_price")
-                            .and_then(|i| view.u32_at(i))
-                            .ok_or_else(|| LifecycleFailure {
-                                code: "InvalidCropRecord".to_string(),
-                                message: format!("Crop '{id}' missing 'base_buy_price'."),
-                            })?;
-                        let base_sell_price = view
-                            .get_field(item_idx, "base_sell_price")
-                            .and_then(|i| view.u32_at(i))
-                            .ok_or_else(|| LifecycleFailure {
-                                code: "InvalidCropRecord".to_string(),
-                                message: format!("Crop '{id}' missing 'base_sell_price'."),
-                            })?;
-
+                    for crop in catalog.crops {
                         sim.crops.insert(
-                            id.to_string(),
+                            crop.id.clone(),
                             CropDef {
-                                id: id.to_string(),
-                                icon: icon.to_string(),
-                                grow_time,
-                                base_buy_price,
-                                base_sell_price,
+                                id: crop.id,
+                                icon: crop.icon.unwrap_or_else(|| "🌱".to_string()),
+                                grow_time: crop.grow_time,
+                                base_buy_price: crop.base_buy_price,
+                                base_sell_price: crop.base_sell_price,
                             },
                         );
                     }
@@ -554,65 +514,43 @@ impl Guest for TermFarmComponent {
                 }
 
                 "termfarm.economy" => {
+                    let config = model::EconomyConfig::decode(&pack.payload).map_err(|err| {
+                        LifecycleFailure {
+                            code: "InvalidEconomyPayload".to_string(),
+                            message: err.to_string(),
+                        }
+                    })?;
+
                     if pack.mode == DataLoadMode::ReplaceAll {
                         sim.economy = EconomyConfig::default();
                     }
-
-                    if !pack.payload.nodes.is_empty() {
-                        if let Some(v) = view
-                            .get_field(0, "starting_coins")
-                            .and_then(|i| view.u32_at(i))
-                        {
-                            sim.economy.starting_coins = v;
-                        }
-                        if let Some(v) = view
-                            .get_field(0, "initial_plots")
-                            .and_then(|i| view.u32_at(i))
-                        {
-                            sim.economy.initial_plots = v.max(1);
-                        }
-                        if let Some(v) = view
-                            .get_field(0, "base_plot_price")
-                            .and_then(|i| view.f64_at(i))
-                        {
-                            sim.economy.base_plot_price = v;
-                        }
-                        if let Some(v) = view
-                            .get_field(0, "plot_price_growth")
-                            .and_then(|i| view.f64_at(i))
-                        {
-                            sim.economy.plot_price_growth = v;
-                        }
-                        if let Some(v) = view
-                            .get_field(0, "market_rotation_ticks")
-                            .and_then(|i| view.u64_at(i))
-                        {
-                            sim.economy.market_rotation_ticks = v.max(1);
-                        }
-                        if let Some(v) = view
-                            .get_field(0, "market_max_items")
-                            .and_then(|i| view.u32_at(i))
-                        {
-                            sim.economy.market_max_items = v.max(1);
-                        }
-                        if let Some(v) = view
-                            .get_field(0, "manual_rotate_cost")
-                            .and_then(|i| view.u32_at(i))
-                        {
-                            sim.economy.manual_rotate_cost = v;
-                        }
-                        if let Some(v) = view
-                            .get_field(0, "min_modifier")
-                            .and_then(|i| view.f64_at(i))
-                        {
-                            sim.economy.min_modifier = v;
-                        }
-                        if let Some(v) = view
-                            .get_field(0, "max_modifier")
-                            .and_then(|i| view.f64_at(i))
-                        {
-                            sim.economy.max_modifier = v;
-                        }
+                    let econ = &mut sim.economy;
+                    if let Some(v) = config.starting_coins {
+                        econ.starting_coins = v;
+                    }
+                    if let Some(v) = config.initial_plots {
+                        econ.initial_plots = v.max(1);
+                    }
+                    if let Some(v) = config.base_plot_price {
+                        econ.base_plot_price = v;
+                    }
+                    if let Some(v) = config.plot_price_growth {
+                        econ.plot_price_growth = v;
+                    }
+                    if let Some(v) = config.market_rotation_ticks {
+                        econ.market_rotation_ticks = v.max(1);
+                    }
+                    if let Some(v) = config.market_max_items {
+                        econ.market_max_items = v.max(1);
+                    }
+                    if let Some(v) = config.manual_rotate_cost {
+                        econ.manual_rotate_cost = v;
+                    }
+                    if let Some(v) = config.min_modifier {
+                        econ.min_modifier = v;
+                    }
+                    if let Some(v) = config.max_modifier {
+                        econ.max_modifier = v;
                     }
 
                     // Apply genesis coins/plots once at session bootstrap before gameplay
@@ -685,16 +623,12 @@ impl Guest for TermFarmComponent {
                         "[Tick {tick}s] {icon} {crop_id} on Plot #{} is ready to harvest!",
                         idx + 1
                     );
-                    events.push(DomainEvent {
-                        event_kind: "crop.matured".to_string(),
-                        payload: VTree::map(vec![
-                            ("crop_id", VTree::Str(crop_id)),
-                            ("icon", VTree::Str(icon)),
-                            ("message", VTree::Str(msg)),
-                            ("plot_index", VTree::U32(idx as u32)),
-                        ])
-                        .into_structured_value(),
-                    });
+                    events.push(emit(Event::CropMatured(CropMatured {
+                        crop_id,
+                        icon,
+                        plot_index: idx as u32,
+                        message: msg,
+                    })));
                 }
             }
 
@@ -706,22 +640,13 @@ impl Guest for TermFarmComponent {
                     .saturating_add(sim.economy.market_rotation_ticks);
                 if tick >= next_rot {
                     sim.generate_market(tick);
-                    let seeds_seq = sim
-                        .market
-                        .available_seeds
-                        .iter()
-                        .map(|s| VTree::Str(s.clone()))
-                        .collect();
                     let msg = format!("[Tick {tick}s] Market rotated with new seeds and prices!");
-                    events.push(DomainEvent {
-                        event_kind: "market.rotated".to_string(),
-                        payload: VTree::map(vec![
-                            ("available_seeds", VTree::Seq(seeds_seq)),
-                            ("message", VTree::Str(msg)),
-                            ("tick", VTree::U64(tick)),
-                        ])
-                        .into_structured_value(),
-                    });
+                    events.push(emit(Event::MarketRotated(MarketRotated {
+                        available_seeds: sim.market.available_seeds.clone(),
+                        tick,
+                        paid_coins: None,
+                        message: msg,
+                    })));
                 }
             }
 
@@ -734,28 +659,25 @@ impl Guest for TermFarmComponent {
         STATE.with(|cell| {
             let mut sim = cell.borrow_mut();
             let now = cmd.clock.tick;
-            let view = ArenaView(&cmd.payload);
             let mut events = Vec::new();
             let action_message: String;
 
-            match cmd.command_kind.as_str() {
-                "farm.inspect" => {
+            let command = Command::decode(&cmd.command_kind, &cmd.payload).map_err(|err| match err {
+                model::ModelError::UnknownKind(kind) => {
+                    reject("UnknownCommand", format!("Unknown command '{kind}'."))
+                }
+                other => reject("InvalidPayload", other.to_string()),
+            })?;
+
+            match command {
+                Command::FarmInspect => {
                     sim.current_tick = now;
                     action_message = String::new();
                 }
 
-                "market.buy" => {
-                    if cmd.payload.nodes.is_empty() {
-                        return Err(reject("InvalidPayload", "Missing market.buy payload."));
-                    }
-                    let seed_id = view
-                        .get_field(0, "seed_id")
-                        .and_then(|i| view.str_at(i))
-                        .ok_or_else(|| reject("MissingSeedId", "Missing 'seed_id' field."))?;
-                    let amount = view
-                        .get_field(0, "amount")
-                        .and_then(|i| view.u32_at(i))
-                        .unwrap_or(1);
+                Command::MarketBuy(buy) => {
+                    let seed_id = buy.seed_id.as_str();
+                    let amount = buy.amount.unwrap_or(1);
 
                     if amount == 0 {
                         return Err(reject("InvalidAmount", "Amount must be greater than 0."));
@@ -793,21 +715,17 @@ impl Guest for TermFarmComponent {
                     let icon = sim.crops[seed_id].icon.clone();
                     let msg = format!("Bought {amount}x {icon} {seed_id} seeds for {total_price} coins.");
                     action_message = msg.clone();
-                    events.push(DomainEvent {
-                        event_kind: "seed.bought".to_string(),
-                        payload: VTree::map(vec![
-                            ("amount", VTree::U32(amount)),
-                            ("icon", VTree::Str(icon)),
-                            ("message", VTree::Str(msg)),
-                            ("seed_id", VTree::Str(seed_id.to_string())),
-                            ("total_price", VTree::U32(total_price)),
-                            ("unit_price", VTree::U32(unit_price)),
-                        ])
-                        .into_structured_value(),
-                    });
+                    events.push(emit(Event::SeedBought(SeedBought {
+                        seed_id: seed_id.to_string(),
+                        icon,
+                        amount,
+                        unit_price,
+                        total_price,
+                        message: msg,
+                    })));
                 }
 
-                "market.rotate" => {
+                Command::MarketRotate => {
                     let cost = sim.economy.manual_rotate_cost;
                     if sim.coins < cost {
                         return Err(reject(
@@ -821,37 +739,19 @@ impl Guest for TermFarmComponent {
                     sim.economy_applied_to_genesis = true;
                     sim.generate_market(now);
 
-                    let seeds_seq = sim
-                        .market
-                        .available_seeds
-                        .iter()
-                        .map(|s| VTree::Str(s.clone()))
-                        .collect();
                     let msg = format!("Market rotated for {cost} coins with fresh seeds and prices!");
                     action_message = msg.clone();
-                    events.push(DomainEvent {
-                        event_kind: "market.rotated".to_string(),
-                        payload: VTree::map(vec![
-                            ("available_seeds", VTree::Seq(seeds_seq)),
-                            ("message", VTree::Str(msg)),
-                            ("paid_coins", VTree::U32(cost)),
-                            ("tick", VTree::U64(now)),
-                        ])
-                        .into_structured_value(),
-                    });
+                    events.push(emit(Event::MarketRotated(MarketRotated {
+                        available_seeds: sim.market.available_seeds.clone(),
+                        tick: now,
+                        paid_coins: Some(cost),
+                        message: msg,
+                    })));
                 }
 
-                "farm.plant" => {
-                    if cmd.payload.nodes.is_empty() {
-                        return Err(reject("InvalidPayload", "Missing farm.plant payload."));
-                    }
-                    let seed_id = view
-                        .get_field(0, "seed_id")
-                        .and_then(|i| view.str_at(i))
-                        .ok_or_else(|| reject("MissingSeedId", "Missing 'seed_id' field."))?;
-                    let requested_plot = view
-                        .get_field(0, "plot_index")
-                        .and_then(|i| view.u32_at(i));
+                Command::FarmPlant(plant) => {
+                    let seed_id = plant.seed_id.as_str();
+                    let requested_plot = plant.plot_index;
 
                     let Some(crop) = sim.crops.get(seed_id).cloned() else {
                         return Err(reject("UnknownSeed", format!("Unknown seed: {seed_id}")));
@@ -906,25 +806,17 @@ impl Guest for TermFarmComponent {
 
                     let msg = format!("Planted {} {seed_id} on Plot #{}.", crop.icon, plot_idx + 1);
                     action_message = msg.clone();
-                    events.push(DomainEvent {
-                        event_kind: "crop.planted".to_string(),
-                        payload: VTree::map(vec![
-                            ("icon", VTree::Str(crop.icon)),
-                            ("message", VTree::Str(msg)),
-                            ("plot_index", VTree::U32(plot_idx as u32)),
-                            ("ready_at", VTree::U64(ready_at)),
-                            ("seed_id", VTree::Str(seed_id.to_string())),
-                        ])
-                        .into_structured_value(),
-                    });
+                    events.push(emit(Event::CropPlanted(CropPlanted {
+                        seed_id: seed_id.to_string(),
+                        icon: crop.icon,
+                        plot_index: plot_idx as u32,
+                        ready_at,
+                        message: msg,
+                    })));
                 }
 
-                "farm.harvest" => {
-                    let requested_plot = if !cmd.payload.nodes.is_empty() {
-                        view.get_field(0, "plot_index").and_then(|i| view.u32_at(i))
-                    } else {
-                        None
-                    };
+                Command::FarmHarvest(harvest) => {
+                    let requested_plot = harvest.plot_index;
 
                     let mut harvested_counts: BTreeMap<String, u32> = BTreeMap::new();
 
@@ -977,33 +869,19 @@ impl Guest for TermFarmComponent {
                             .unwrap_or_else(|| "🌾".to_string());
                         let part = format!("+{qty} {icon} {cid}");
                         summary_parts.push(part.clone());
-                        events.push(DomainEvent {
-                            event_kind: "crop.harvested".to_string(),
-                            payload: VTree::map(vec![
-                                ("amount", VTree::U32(qty)),
-                                ("crop_id", VTree::Str(cid)),
-                                ("icon", VTree::Str(icon)),
-                                ("message", VTree::Str(part)),
-                            ])
-                            .into_structured_value(),
-                        });
+                        events.push(emit(Event::CropHarvested(CropHarvested {
+                            crop_id: cid,
+                            icon,
+                            amount: qty,
+                            message: part,
+                        })));
                     }
                     action_message = format!("Harvested {}!", summary_parts.join(", "));
                 }
 
-                "inventory.sell" => {
-                    let target_crop = if !cmd.payload.nodes.is_empty() {
-                        view.get_field(0, "crop_id").and_then(|i| view.str_at(i))
-                    } else {
-                        None
-                    };
-                    let requested_amount = if !cmd.payload.nodes.is_empty() {
-                        view.get_field(0, "amount")
-                            .and_then(|i| view.u32_at(i))
-                            .unwrap_or(0)
-                    } else {
-                        0
-                    };
+                Command::InventorySell(sell) => {
+                    let target_crop = sell.crop_id.as_deref();
+                    let requested_amount = sell.amount.unwrap_or(0);
 
                     let mut total_sold_items = 0u32;
                     let mut total_sold_coins = 0u32;
@@ -1037,17 +915,13 @@ impl Guest for TermFarmComponent {
                         }
 
                         let msg = format!("Sold {sell_qty}x {cid} for {earned} coins.");
-                        events.push(DomainEvent {
-                            event_kind: "crop.sold".to_string(),
-                            payload: VTree::map(vec![
-                                ("amount", VTree::U32(sell_qty)),
-                                ("crop_id", VTree::Str(cid.to_string())),
-                                ("message", VTree::Str(msg)),
-                                ("total_coins", VTree::U32(earned)),
-                                ("unit_price", VTree::U32(unit)),
-                            ])
-                            .into_structured_value(),
-                        });
+                        events.push(emit(Event::CropSold(CropSold {
+                            crop_id: cid.to_string(),
+                            amount: sell_qty,
+                            unit_price: unit,
+                            total_coins: earned,
+                            message: msg,
+                        })));
                     } else {
                         // Sell all harvested crops (matching termfarm TUI `<s>` keybind!)
                         if sim.crop_inventory.is_empty() {
@@ -1067,17 +941,13 @@ impl Guest for TermFarmComponent {
                             total_sold_items = total_sold_items.saturating_add(qty);
                             total_sold_coins = total_sold_coins.saturating_add(earned);
                             let msg = format!("Sold {qty}x {cid} for {earned} coins.");
-                            events.push(DomainEvent {
-                                event_kind: "crop.sold".to_string(),
-                                payload: VTree::map(vec![
-                                    ("amount", VTree::U32(qty)),
-                                    ("crop_id", VTree::Str(cid)),
-                                    ("message", VTree::Str(msg)),
-                                    ("total_coins", VTree::U32(earned)),
-                                    ("unit_price", VTree::U32(unit)),
-                                ])
-                                .into_structured_value(),
-                            });
+                            events.push(emit(Event::CropSold(CropSold {
+                                crop_id: cid,
+                                amount: qty,
+                                unit_price: unit,
+                                total_coins: earned,
+                                message: msg,
+                            })));
                         }
                     }
 
@@ -1087,7 +957,7 @@ impl Guest for TermFarmComponent {
                         format!("Sold {total_sold_items} crop(s) for {total_sold_coins} coins!");
                 }
 
-                "farm.buy-plot" => {
+                Command::FarmBuyPlot => {
                     let price = sim.next_plot_price();
                     if sim.coins < price {
                         return Err(reject(
@@ -1103,23 +973,15 @@ impl Guest for TermFarmComponent {
 
                     let msg = format!("Purchased Plot #{} for {price} coins!", sim.plots.len());
                     action_message = msg.clone();
-                    events.push(DomainEvent {
-                        event_kind: "plot.purchased".to_string(),
-                        payload: VTree::map(vec![
-                            ("message", VTree::Str(msg)),
-                            ("paid_coins", VTree::U32(price)),
-                            ("total_plots", VTree::U32(sim.plots.len() as u32)),
-                        ])
-                        .into_structured_value(),
-                    });
-                }
-
-                other => {
-                    return Err(reject("UnknownCommand", format!("Unknown command '{other}'.")));
+                    events.push(emit(Event::PlotPurchased(PlotPurchased {
+                        paid_coins: price,
+                        total_plots: sim.plots.len() as u32,
+                        message: msg,
+                    })));
                 }
             }
 
-            let response = sim.build_farm_view(now, action_message);
+            let response = sim.build_farm_view(now, action_message).to_structured_value();
             let schedule = sim.compute_schedule(now);
             Ok(CommandOutcome {
                 response,

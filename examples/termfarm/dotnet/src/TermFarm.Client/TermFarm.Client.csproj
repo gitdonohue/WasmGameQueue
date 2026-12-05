@@ -8,6 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Protocol\WasmGameQueue.Protocol.csproj" />
     <ProjectReference Include="..\..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Runtime\WasmGameQueue.Runtime.csproj" />
+    <ProjectReference Include="..\..\..\model\TermFarm.Model.csproj" />
     <ProjectReference Include="..\..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Protocol.Generators\WasmGameQueue.Protocol.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false" />

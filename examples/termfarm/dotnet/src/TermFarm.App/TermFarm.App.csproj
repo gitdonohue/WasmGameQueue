@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TermFarm.Client\TermFarm.Client.csproj" />
+    <Using Include="TermFarm.Model" />
   </ItemGroup>
 
   <ItemGroup>

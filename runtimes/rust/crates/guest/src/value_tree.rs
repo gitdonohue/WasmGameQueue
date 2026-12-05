@@ -5,6 +5,7 @@ use crate::types::{FieldEntry, ScalarValue, StructuredValue, ValueNode};
 pub enum VTree {
     Bool(bool),
     S32(i32),
+    S64(i64),
     U32(u32),
     U64(u64),
     F64(f64),
@@ -35,6 +36,7 @@ impl VTree {
         match self {
             VTree::Bool(b) => out[idx as usize] = ValueNode::Scalar(ScalarValue::BoolVal(b)),
             VTree::S32(v) => out[idx as usize] = ValueNode::Scalar(ScalarValue::S32Val(v)),
+            VTree::S64(v) => out[idx as usize] = ValueNode::Scalar(ScalarValue::S64Val(v)),
             VTree::U32(v) => out[idx as usize] = ValueNode::Scalar(ScalarValue::U32Val(v)),
             VTree::U64(v) => out[idx as usize] = ValueNode::Scalar(ScalarValue::U64Val(v)),
             VTree::F64(v) => {
@@ -102,6 +104,21 @@ impl<'a> ArenaView<'a> {
             ValueNode::Scalar(ScalarValue::U64Val(v)) => Some(*v),
             ValueNode::Scalar(ScalarValue::U32Val(v)) => Some(*v as u64),
             ValueNode::Scalar(ScalarValue::S64Val(v)) if *v >= 0 => Some(*v as u64),
+            _ => None,
+        }
+    }
+
+    pub fn s32_at(&self, idx: u32) -> Option<i32> {
+        match self.0.nodes.get(idx as usize)? {
+            ValueNode::Scalar(ScalarValue::S32Val(v)) => Some(*v),
+            _ => None,
+        }
+    }
+
+    pub fn s64_at(&self, idx: u32) -> Option<i64> {
+        match self.0.nodes.get(idx as usize)? {
+            ValueNode::Scalar(ScalarValue::S64Val(v)) => Some(*v),
+            ValueNode::Scalar(ScalarValue::S32Val(v)) => Some(*v as i64),
             _ => None,
         }
     }

@@ -4,6 +4,9 @@
     <Platform Name="ARM64" />
     <Platform Name="x64" />
   </Configurations>
+  <Folder Name="/model/">
+    <Project Path="../model/TermFarm.Model.csproj" />
+  </Folder>
   <Folder Name="/runtimes/">
     <Project Path="../../../runtimes/dotnet/src/WasmGameQueue.Protocol/WasmGameQueue.Protocol.csproj" />
     <Project Path="../../../runtimes/dotnet/src/WasmGameQueue.Protocol.Generators/WasmGameQueue.Protocol.Generators.csproj" />

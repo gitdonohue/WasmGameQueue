@@ -3,6 +3,32 @@
 
 use wasm_game_queue_runtime::protocol::{StructuredValue, ValueTree};
 
+/// The tree builder that `to_value_tree` returns.
+pub type Tree = ValueTree;
+
+fn tree_bool(v: bool) -> Tree { ValueTree::bool(v) }
+fn tree_u32(v: u32) -> Tree { ValueTree::u32(v) }
+fn tree_u64(v: u64) -> Tree { ValueTree::u64(v) }
+fn tree_s32(v: i32) -> Tree { ValueTree::s32(v) }
+fn tree_s64(v: i64) -> Tree { ValueTree::s64(v) }
+fn tree_f64(v: f64) -> Tree { ValueTree::f64(v) }
+fn tree_str(v: &str) -> Tree { ValueTree::str(v) }
+fn tree_seq(v: Vec<Tree>) -> Tree { ValueTree::seq(v) }
+fn tree_map(v: Vec<(&str, Tree)>) -> Tree { ValueTree::map(v) }
+fn tree_is_empty_map(t: &Tree) -> bool { matches!(t, ValueTree::Mapping(entries) if entries.is_empty()) }
+fn build(t: Tree) -> StructuredValue { t.build() }
+fn empty() -> StructuredValue { StructuredValue::empty() }
+fn is_empty(v: &StructuredValue) -> bool { v.is_empty() }
+fn get_field(v: &StructuredValue, node: u32, key: &str) -> Option<u32> { v.get_field(node, key) }
+fn bool_at(v: &StructuredValue, i: u32) -> Option<bool> { v.bool_at(i) }
+fn u32_at(v: &StructuredValue, i: u32) -> Option<u32> { v.u32_at(i) }
+fn u64_at(v: &StructuredValue, i: u32) -> Option<u64> { v.u64_at(i) }
+fn s32_at(v: &StructuredValue, i: u32) -> Option<i32> { v.s32_at(i) }
+fn s64_at(v: &StructuredValue, i: u32) -> Option<i64> { v.s64_at(i) }
+fn f64_at(v: &StructuredValue, i: u32) -> Option<f64> { v.f64_at(i) }
+fn str_at(v: &StructuredValue, i: u32) -> Option<&str> { v.str_at(i) }
+fn seq_at(v: &StructuredValue, i: u32) -> Option<&[u32]> { v.seq_at(i) }
+
 /// A structured value that does not match the model.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelError {
@@ -26,15 +52,12 @@ impl std::fmt::Display for ModelError {
 impl std::error::Error for ModelError {}
 
 fn root(value: &StructuredValue) -> Option<u32> {
-    if value.is_empty() { None } else { Some(0) }
+    if is_empty(value) { None } else { Some(0) }
 }
 
 /// A payload whose mapping has no fields is sent as the empty value.
-fn envelope(tree: ValueTree) -> StructuredValue {
-    match &tree {
-        ValueTree::Mapping(entries) if entries.is_empty() => StructuredValue::empty(),
-        _ => tree.build(),
-    }
+fn envelope(tree: Tree) -> StructuredValue {
+    if tree_is_empty_map(&tree) { empty() } else { build(tree) }
 }
 
 /// One crop of the `termfarm.crops` catalog.
@@ -52,18 +75,18 @@ pub struct CropDef {
 impl CropDef {
     pub const TYPE_NAME: &'static str = "crop-def";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(5);
-        entries.push(("base_buy_price", ValueTree::u32(self.base_buy_price)));
-        entries.push(("base_sell_price", ValueTree::u32(self.base_sell_price)));
-        entries.push(("grow_time", ValueTree::u64(self.grow_time)));
-        if let Some(v) = &self.icon { entries.push(("icon", ValueTree::str(v.as_str()))); }
-        entries.push(("id", ValueTree::str(self.id.as_str())));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(5);
+        entries.push(("base_buy_price", tree_u32(self.base_buy_price)));
+        entries.push(("base_sell_price", tree_u32(self.base_sell_price)));
+        entries.push(("grow_time", tree_u64(self.grow_time)));
+        if let Some(v) = &self.icon { entries.push(("icon", tree_str(v.as_str()))); }
+        entries.push(("id", tree_str(self.id.as_str())));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -72,13 +95,13 @@ impl CropDef {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let id_v = match field("id") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("id"))?, None => return Err(err("id")) };
-        let icon_v = match field("icon") { Some(i0) => Some(value.str_at(i0).map(str::to_string).ok_or_else(|| err("icon"))?), None => None };
-        let grow_time_v = match field("grow_time") { Some(i0) => value.u64_at(i0).ok_or_else(|| err("grow_time"))?, None => return Err(err("grow_time")) };
-        let base_buy_price_v = match field("base_buy_price") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("base_buy_price"))?, None => return Err(err("base_buy_price")) };
-        let base_sell_price_v = match field("base_sell_price") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("base_sell_price"))?, None => return Err(err("base_sell_price")) };
+        let id_v = match field("id") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("id"))?, None => return Err(err("id")) };
+        let icon_v = match field("icon") { Some(i0) => Some(str_at(value, i0).map(str::to_string).ok_or_else(|| err("icon"))?), None => None };
+        let grow_time_v = match field("grow_time") { Some(i0) => u64_at(value, i0).ok_or_else(|| err("grow_time"))?, None => return Err(err("grow_time")) };
+        let base_buy_price_v = match field("base_buy_price") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("base_buy_price"))?, None => return Err(err("base_buy_price")) };
+        let base_sell_price_v = match field("base_sell_price") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("base_sell_price"))?, None => return Err(err("base_sell_price")) };
         Ok(Self { id: id_v, icon: icon_v, grow_time: grow_time_v, base_buy_price: base_buy_price_v, base_sell_price: base_sell_price_v })
     }
 }
@@ -92,14 +115,14 @@ pub struct CropCatalog {
 impl CropCatalog {
     pub const TYPE_NAME: &'static str = "crop-catalog";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(1);
-        entries.push(("crops", ValueTree::seq(self.crops.iter().map(|e1| e1.to_value_tree()).collect())));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(1);
+        entries.push(("crops", tree_seq(self.crops.iter().map(|e1| e1.to_value_tree()).collect())));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -108,9 +131,9 @@ impl CropCatalog {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let crops_v = match field("crops") { Some(i0) => match value.seq_at(i0) { Some(items) => items.iter().map(|&i1| CropDef::decode_at(value, Some(i1))).collect::<Result<Vec<_>, ModelError>>(), None => Err(err("crops")) }?, None => return Err(err("crops")) };
+        let crops_v = match field("crops") { Some(i0) => match seq_at(value, i0) { Some(items) => items.iter().map(|&i1| CropDef::decode_at(value, Some(i1))).collect::<Result<Vec<_>, ModelError>>(), None => Err(err("crops")) }?, None => return Err(err("crops")) };
         Ok(Self { crops: crops_v })
     }
 }
@@ -133,22 +156,22 @@ pub struct EconomyConfig {
 impl EconomyConfig {
     pub const TYPE_NAME: &'static str = "economy-config";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(9);
-        if let Some(v) = &self.base_plot_price { entries.push(("base_plot_price", ValueTree::f64(*v))); }
-        if let Some(v) = &self.initial_plots { entries.push(("initial_plots", ValueTree::u32(*v))); }
-        if let Some(v) = &self.manual_rotate_cost { entries.push(("manual_rotate_cost", ValueTree::u32(*v))); }
-        if let Some(v) = &self.market_max_items { entries.push(("market_max_items", ValueTree::u32(*v))); }
-        if let Some(v) = &self.market_rotation_ticks { entries.push(("market_rotation_ticks", ValueTree::u64(*v))); }
-        if let Some(v) = &self.max_modifier { entries.push(("max_modifier", ValueTree::f64(*v))); }
-        if let Some(v) = &self.min_modifier { entries.push(("min_modifier", ValueTree::f64(*v))); }
-        if let Some(v) = &self.plot_price_growth { entries.push(("plot_price_growth", ValueTree::f64(*v))); }
-        if let Some(v) = &self.starting_coins { entries.push(("starting_coins", ValueTree::u32(*v))); }
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(9);
+        if let Some(v) = &self.base_plot_price { entries.push(("base_plot_price", tree_f64(*v))); }
+        if let Some(v) = &self.initial_plots { entries.push(("initial_plots", tree_u32(*v))); }
+        if let Some(v) = &self.manual_rotate_cost { entries.push(("manual_rotate_cost", tree_u32(*v))); }
+        if let Some(v) = &self.market_max_items { entries.push(("market_max_items", tree_u32(*v))); }
+        if let Some(v) = &self.market_rotation_ticks { entries.push(("market_rotation_ticks", tree_u64(*v))); }
+        if let Some(v) = &self.max_modifier { entries.push(("max_modifier", tree_f64(*v))); }
+        if let Some(v) = &self.min_modifier { entries.push(("min_modifier", tree_f64(*v))); }
+        if let Some(v) = &self.plot_price_growth { entries.push(("plot_price_growth", tree_f64(*v))); }
+        if let Some(v) = &self.starting_coins { entries.push(("starting_coins", tree_u32(*v))); }
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -157,17 +180,17 @@ impl EconomyConfig {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let starting_coins_v = match field("starting_coins") { Some(i0) => Some(value.u32_at(i0).ok_or_else(|| err("starting_coins"))?), None => None };
-        let initial_plots_v = match field("initial_plots") { Some(i0) => Some(value.u32_at(i0).ok_or_else(|| err("initial_plots"))?), None => None };
-        let base_plot_price_v = match field("base_plot_price") { Some(i0) => Some(value.f64_at(i0).ok_or_else(|| err("base_plot_price"))?), None => None };
-        let plot_price_growth_v = match field("plot_price_growth") { Some(i0) => Some(value.f64_at(i0).ok_or_else(|| err("plot_price_growth"))?), None => None };
-        let market_rotation_ticks_v = match field("market_rotation_ticks") { Some(i0) => Some(value.u64_at(i0).ok_or_else(|| err("market_rotation_ticks"))?), None => None };
-        let market_max_items_v = match field("market_max_items") { Some(i0) => Some(value.u32_at(i0).ok_or_else(|| err("market_max_items"))?), None => None };
-        let manual_rotate_cost_v = match field("manual_rotate_cost") { Some(i0) => Some(value.u32_at(i0).ok_or_else(|| err("manual_rotate_cost"))?), None => None };
-        let min_modifier_v = match field("min_modifier") { Some(i0) => Some(value.f64_at(i0).ok_or_else(|| err("min_modifier"))?), None => None };
-        let max_modifier_v = match field("max_modifier") { Some(i0) => Some(value.f64_at(i0).ok_or_else(|| err("max_modifier"))?), None => None };
+        let starting_coins_v = match field("starting_coins") { Some(i0) => Some(u32_at(value, i0).ok_or_else(|| err("starting_coins"))?), None => None };
+        let initial_plots_v = match field("initial_plots") { Some(i0) => Some(u32_at(value, i0).ok_or_else(|| err("initial_plots"))?), None => None };
+        let base_plot_price_v = match field("base_plot_price") { Some(i0) => Some(f64_at(value, i0).ok_or_else(|| err("base_plot_price"))?), None => None };
+        let plot_price_growth_v = match field("plot_price_growth") { Some(i0) => Some(f64_at(value, i0).ok_or_else(|| err("plot_price_growth"))?), None => None };
+        let market_rotation_ticks_v = match field("market_rotation_ticks") { Some(i0) => Some(u64_at(value, i0).ok_or_else(|| err("market_rotation_ticks"))?), None => None };
+        let market_max_items_v = match field("market_max_items") { Some(i0) => Some(u32_at(value, i0).ok_or_else(|| err("market_max_items"))?), None => None };
+        let manual_rotate_cost_v = match field("manual_rotate_cost") { Some(i0) => Some(u32_at(value, i0).ok_or_else(|| err("manual_rotate_cost"))?), None => None };
+        let min_modifier_v = match field("min_modifier") { Some(i0) => Some(f64_at(value, i0).ok_or_else(|| err("min_modifier"))?), None => None };
+        let max_modifier_v = match field("max_modifier") { Some(i0) => Some(f64_at(value, i0).ok_or_else(|| err("max_modifier"))?), None => None };
         Ok(Self { starting_coins: starting_coins_v, initial_plots: initial_plots_v, base_plot_price: base_plot_price_v, plot_price_growth: plot_price_growth_v, market_rotation_ticks: market_rotation_ticks_v, market_max_items: market_max_items_v, manual_rotate_cost: manual_rotate_cost_v, min_modifier: min_modifier_v, max_modifier: max_modifier_v })
     }
 }
@@ -182,15 +205,15 @@ pub struct MarketBuy {
 impl MarketBuy {
     pub const TYPE_NAME: &'static str = "market-buy";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(2);
-        if let Some(v) = &self.amount { entries.push(("amount", ValueTree::u32(*v))); }
-        entries.push(("seed_id", ValueTree::str(self.seed_id.as_str())));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(2);
+        if let Some(v) = &self.amount { entries.push(("amount", tree_u32(*v))); }
+        entries.push(("seed_id", tree_str(self.seed_id.as_str())));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -199,10 +222,10 @@ impl MarketBuy {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let seed_id_v = match field("seed_id") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("seed_id"))?, None => return Err(err("seed_id")) };
-        let amount_v = match field("amount") { Some(i0) => Some(value.u32_at(i0).ok_or_else(|| err("amount"))?), None => None };
+        let seed_id_v = match field("seed_id") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("seed_id"))?, None => return Err(err("seed_id")) };
+        let amount_v = match field("amount") { Some(i0) => Some(u32_at(value, i0).ok_or_else(|| err("amount"))?), None => None };
         Ok(Self { seed_id: seed_id_v, amount: amount_v })
     }
 }
@@ -217,15 +240,15 @@ pub struct FarmPlant {
 impl FarmPlant {
     pub const TYPE_NAME: &'static str = "farm-plant";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(2);
-        if let Some(v) = &self.plot_index { entries.push(("plot_index", ValueTree::u32(*v))); }
-        entries.push(("seed_id", ValueTree::str(self.seed_id.as_str())));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(2);
+        if let Some(v) = &self.plot_index { entries.push(("plot_index", tree_u32(*v))); }
+        entries.push(("seed_id", tree_str(self.seed_id.as_str())));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -234,10 +257,10 @@ impl FarmPlant {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let seed_id_v = match field("seed_id") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("seed_id"))?, None => return Err(err("seed_id")) };
-        let plot_index_v = match field("plot_index") { Some(i0) => Some(value.u32_at(i0).ok_or_else(|| err("plot_index"))?), None => None };
+        let seed_id_v = match field("seed_id") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("seed_id"))?, None => return Err(err("seed_id")) };
+        let plot_index_v = match field("plot_index") { Some(i0) => Some(u32_at(value, i0).ok_or_else(|| err("plot_index"))?), None => None };
         Ok(Self { seed_id: seed_id_v, plot_index: plot_index_v })
     }
 }
@@ -251,14 +274,14 @@ pub struct FarmHarvest {
 impl FarmHarvest {
     pub const TYPE_NAME: &'static str = "farm-harvest";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(1);
-        if let Some(v) = &self.plot_index { entries.push(("plot_index", ValueTree::u32(*v))); }
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(1);
+        if let Some(v) = &self.plot_index { entries.push(("plot_index", tree_u32(*v))); }
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -267,9 +290,9 @@ impl FarmHarvest {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let plot_index_v = match field("plot_index") { Some(i0) => Some(value.u32_at(i0).ok_or_else(|| err("plot_index"))?), None => None };
+        let plot_index_v = match field("plot_index") { Some(i0) => Some(u32_at(value, i0).ok_or_else(|| err("plot_index"))?), None => None };
         Ok(Self { plot_index: plot_index_v })
     }
 }
@@ -285,15 +308,15 @@ pub struct InventorySell {
 impl InventorySell {
     pub const TYPE_NAME: &'static str = "inventory-sell";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(2);
-        if let Some(v) = &self.amount { entries.push(("amount", ValueTree::u32(*v))); }
-        if let Some(v) = &self.crop_id { entries.push(("crop_id", ValueTree::str(v.as_str()))); }
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(2);
+        if let Some(v) = &self.amount { entries.push(("amount", tree_u32(*v))); }
+        if let Some(v) = &self.crop_id { entries.push(("crop_id", tree_str(v.as_str()))); }
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -302,10 +325,10 @@ impl InventorySell {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let crop_id_v = match field("crop_id") { Some(i0) => Some(value.str_at(i0).map(str::to_string).ok_or_else(|| err("crop_id"))?), None => None };
-        let amount_v = match field("amount") { Some(i0) => Some(value.u32_at(i0).ok_or_else(|| err("amount"))?), None => None };
+        let crop_id_v = match field("crop_id") { Some(i0) => Some(str_at(value, i0).map(str::to_string).ok_or_else(|| err("crop_id"))?), None => None };
+        let amount_v = match field("amount") { Some(i0) => Some(u32_at(value, i0).ok_or_else(|| err("amount"))?), None => None };
         Ok(Self { crop_id: crop_id_v, amount: amount_v })
     }
 }
@@ -340,13 +363,13 @@ impl Command {
 
     pub fn payload(&self) -> StructuredValue {
         match self {
-            Self::FarmInspect => StructuredValue::empty(),
+            Self::FarmInspect => empty(),
             Self::MarketBuy(p) => envelope(p.to_value_tree()),
-            Self::MarketRotate => StructuredValue::empty(),
+            Self::MarketRotate => empty(),
             Self::FarmPlant(p) => envelope(p.to_value_tree()),
             Self::FarmHarvest(p) => envelope(p.to_value_tree()),
             Self::InventorySell(p) => envelope(p.to_value_tree()),
-            Self::FarmBuyPlot => StructuredValue::empty(),
+            Self::FarmBuyPlot => empty(),
         }
     }
 
@@ -401,19 +424,19 @@ pub struct SeedBought {
 impl SeedBought {
     pub const TYPE_NAME: &'static str = "seed-bought";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(6);
-        entries.push(("amount", ValueTree::u32(self.amount)));
-        entries.push(("icon", ValueTree::str(self.icon.as_str())));
-        entries.push(("message", ValueTree::str(self.message.as_str())));
-        entries.push(("seed_id", ValueTree::str(self.seed_id.as_str())));
-        entries.push(("total_price", ValueTree::u32(self.total_price)));
-        entries.push(("unit_price", ValueTree::u32(self.unit_price)));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(6);
+        entries.push(("amount", tree_u32(self.amount)));
+        entries.push(("icon", tree_str(self.icon.as_str())));
+        entries.push(("message", tree_str(self.message.as_str())));
+        entries.push(("seed_id", tree_str(self.seed_id.as_str())));
+        entries.push(("total_price", tree_u32(self.total_price)));
+        entries.push(("unit_price", tree_u32(self.unit_price)));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -422,14 +445,14 @@ impl SeedBought {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let seed_id_v = match field("seed_id") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("seed_id"))?, None => return Err(err("seed_id")) };
-        let icon_v = match field("icon") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("icon"))?, None => return Err(err("icon")) };
-        let amount_v = match field("amount") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("amount"))?, None => return Err(err("amount")) };
-        let unit_price_v = match field("unit_price") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("unit_price"))?, None => return Err(err("unit_price")) };
-        let total_price_v = match field("total_price") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("total_price"))?, None => return Err(err("total_price")) };
-        let message_v = match field("message") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("message"))?, None => return Err(err("message")) };
+        let seed_id_v = match field("seed_id") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("seed_id"))?, None => return Err(err("seed_id")) };
+        let icon_v = match field("icon") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("icon"))?, None => return Err(err("icon")) };
+        let amount_v = match field("amount") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("amount"))?, None => return Err(err("amount")) };
+        let unit_price_v = match field("unit_price") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("unit_price"))?, None => return Err(err("unit_price")) };
+        let total_price_v = match field("total_price") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("total_price"))?, None => return Err(err("total_price")) };
+        let message_v = match field("message") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("message"))?, None => return Err(err("message")) };
         Ok(Self { seed_id: seed_id_v, icon: icon_v, amount: amount_v, unit_price: unit_price_v, total_price: total_price_v, message: message_v })
     }
 }
@@ -446,17 +469,17 @@ pub struct MarketRotated {
 impl MarketRotated {
     pub const TYPE_NAME: &'static str = "market-rotated";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(4);
-        entries.push(("available_seeds", ValueTree::seq(self.available_seeds.iter().map(|e1| ValueTree::str(e1.as_str())).collect())));
-        entries.push(("message", ValueTree::str(self.message.as_str())));
-        if let Some(v) = &self.paid_coins { entries.push(("paid_coins", ValueTree::u32(*v))); }
-        entries.push(("tick", ValueTree::u64(self.tick)));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(4);
+        entries.push(("available_seeds", tree_seq(self.available_seeds.iter().map(|e1| tree_str(e1.as_str())).collect())));
+        entries.push(("message", tree_str(self.message.as_str())));
+        if let Some(v) = &self.paid_coins { entries.push(("paid_coins", tree_u32(*v))); }
+        entries.push(("tick", tree_u64(self.tick)));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -465,12 +488,12 @@ impl MarketRotated {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let available_seeds_v = match field("available_seeds") { Some(i0) => match value.seq_at(i0) { Some(items) => items.iter().map(|&i1| value.str_at(i1).map(str::to_string).ok_or_else(|| err("available_seeds"))).collect::<Result<Vec<_>, ModelError>>(), None => Err(err("available_seeds")) }?, None => return Err(err("available_seeds")) };
-        let tick_v = match field("tick") { Some(i0) => value.u64_at(i0).ok_or_else(|| err("tick"))?, None => return Err(err("tick")) };
-        let paid_coins_v = match field("paid_coins") { Some(i0) => Some(value.u32_at(i0).ok_or_else(|| err("paid_coins"))?), None => None };
-        let message_v = match field("message") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("message"))?, None => return Err(err("message")) };
+        let available_seeds_v = match field("available_seeds") { Some(i0) => match seq_at(value, i0) { Some(items) => items.iter().map(|&i1| str_at(value, i1).map(str::to_string).ok_or_else(|| err("available_seeds"))).collect::<Result<Vec<_>, ModelError>>(), None => Err(err("available_seeds")) }?, None => return Err(err("available_seeds")) };
+        let tick_v = match field("tick") { Some(i0) => u64_at(value, i0).ok_or_else(|| err("tick"))?, None => return Err(err("tick")) };
+        let paid_coins_v = match field("paid_coins") { Some(i0) => Some(u32_at(value, i0).ok_or_else(|| err("paid_coins"))?), None => None };
+        let message_v = match field("message") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("message"))?, None => return Err(err("message")) };
         Ok(Self { available_seeds: available_seeds_v, tick: tick_v, paid_coins: paid_coins_v, message: message_v })
     }
 }
@@ -487,18 +510,18 @@ pub struct CropPlanted {
 impl CropPlanted {
     pub const TYPE_NAME: &'static str = "crop-planted";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(5);
-        entries.push(("icon", ValueTree::str(self.icon.as_str())));
-        entries.push(("message", ValueTree::str(self.message.as_str())));
-        entries.push(("plot_index", ValueTree::u32(self.plot_index)));
-        entries.push(("ready_at", ValueTree::u64(self.ready_at)));
-        entries.push(("seed_id", ValueTree::str(self.seed_id.as_str())));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(5);
+        entries.push(("icon", tree_str(self.icon.as_str())));
+        entries.push(("message", tree_str(self.message.as_str())));
+        entries.push(("plot_index", tree_u32(self.plot_index)));
+        entries.push(("ready_at", tree_u64(self.ready_at)));
+        entries.push(("seed_id", tree_str(self.seed_id.as_str())));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -507,13 +530,13 @@ impl CropPlanted {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let seed_id_v = match field("seed_id") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("seed_id"))?, None => return Err(err("seed_id")) };
-        let icon_v = match field("icon") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("icon"))?, None => return Err(err("icon")) };
-        let plot_index_v = match field("plot_index") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("plot_index"))?, None => return Err(err("plot_index")) };
-        let ready_at_v = match field("ready_at") { Some(i0) => value.u64_at(i0).ok_or_else(|| err("ready_at"))?, None => return Err(err("ready_at")) };
-        let message_v = match field("message") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("message"))?, None => return Err(err("message")) };
+        let seed_id_v = match field("seed_id") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("seed_id"))?, None => return Err(err("seed_id")) };
+        let icon_v = match field("icon") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("icon"))?, None => return Err(err("icon")) };
+        let plot_index_v = match field("plot_index") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("plot_index"))?, None => return Err(err("plot_index")) };
+        let ready_at_v = match field("ready_at") { Some(i0) => u64_at(value, i0).ok_or_else(|| err("ready_at"))?, None => return Err(err("ready_at")) };
+        let message_v = match field("message") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("message"))?, None => return Err(err("message")) };
         Ok(Self { seed_id: seed_id_v, icon: icon_v, plot_index: plot_index_v, ready_at: ready_at_v, message: message_v })
     }
 }
@@ -529,17 +552,17 @@ pub struct CropHarvested {
 impl CropHarvested {
     pub const TYPE_NAME: &'static str = "crop-harvested";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(4);
-        entries.push(("amount", ValueTree::u32(self.amount)));
-        entries.push(("crop_id", ValueTree::str(self.crop_id.as_str())));
-        entries.push(("icon", ValueTree::str(self.icon.as_str())));
-        entries.push(("message", ValueTree::str(self.message.as_str())));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(4);
+        entries.push(("amount", tree_u32(self.amount)));
+        entries.push(("crop_id", tree_str(self.crop_id.as_str())));
+        entries.push(("icon", tree_str(self.icon.as_str())));
+        entries.push(("message", tree_str(self.message.as_str())));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -548,12 +571,12 @@ impl CropHarvested {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let crop_id_v = match field("crop_id") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("crop_id"))?, None => return Err(err("crop_id")) };
-        let icon_v = match field("icon") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("icon"))?, None => return Err(err("icon")) };
-        let amount_v = match field("amount") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("amount"))?, None => return Err(err("amount")) };
-        let message_v = match field("message") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("message"))?, None => return Err(err("message")) };
+        let crop_id_v = match field("crop_id") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("crop_id"))?, None => return Err(err("crop_id")) };
+        let icon_v = match field("icon") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("icon"))?, None => return Err(err("icon")) };
+        let amount_v = match field("amount") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("amount"))?, None => return Err(err("amount")) };
+        let message_v = match field("message") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("message"))?, None => return Err(err("message")) };
         Ok(Self { crop_id: crop_id_v, icon: icon_v, amount: amount_v, message: message_v })
     }
 }
@@ -570,18 +593,18 @@ pub struct CropSold {
 impl CropSold {
     pub const TYPE_NAME: &'static str = "crop-sold";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(5);
-        entries.push(("amount", ValueTree::u32(self.amount)));
-        entries.push(("crop_id", ValueTree::str(self.crop_id.as_str())));
-        entries.push(("message", ValueTree::str(self.message.as_str())));
-        entries.push(("total_coins", ValueTree::u32(self.total_coins)));
-        entries.push(("unit_price", ValueTree::u32(self.unit_price)));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(5);
+        entries.push(("amount", tree_u32(self.amount)));
+        entries.push(("crop_id", tree_str(self.crop_id.as_str())));
+        entries.push(("message", tree_str(self.message.as_str())));
+        entries.push(("total_coins", tree_u32(self.total_coins)));
+        entries.push(("unit_price", tree_u32(self.unit_price)));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -590,13 +613,13 @@ impl CropSold {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let crop_id_v = match field("crop_id") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("crop_id"))?, None => return Err(err("crop_id")) };
-        let amount_v = match field("amount") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("amount"))?, None => return Err(err("amount")) };
-        let unit_price_v = match field("unit_price") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("unit_price"))?, None => return Err(err("unit_price")) };
-        let total_coins_v = match field("total_coins") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("total_coins"))?, None => return Err(err("total_coins")) };
-        let message_v = match field("message") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("message"))?, None => return Err(err("message")) };
+        let crop_id_v = match field("crop_id") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("crop_id"))?, None => return Err(err("crop_id")) };
+        let amount_v = match field("amount") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("amount"))?, None => return Err(err("amount")) };
+        let unit_price_v = match field("unit_price") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("unit_price"))?, None => return Err(err("unit_price")) };
+        let total_coins_v = match field("total_coins") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("total_coins"))?, None => return Err(err("total_coins")) };
+        let message_v = match field("message") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("message"))?, None => return Err(err("message")) };
         Ok(Self { crop_id: crop_id_v, amount: amount_v, unit_price: unit_price_v, total_coins: total_coins_v, message: message_v })
     }
 }
@@ -611,16 +634,16 @@ pub struct PlotPurchased {
 impl PlotPurchased {
     pub const TYPE_NAME: &'static str = "plot-purchased";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(3);
-        entries.push(("message", ValueTree::str(self.message.as_str())));
-        entries.push(("paid_coins", ValueTree::u32(self.paid_coins)));
-        entries.push(("total_plots", ValueTree::u32(self.total_plots)));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(3);
+        entries.push(("message", tree_str(self.message.as_str())));
+        entries.push(("paid_coins", tree_u32(self.paid_coins)));
+        entries.push(("total_plots", tree_u32(self.total_plots)));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -629,11 +652,11 @@ impl PlotPurchased {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let paid_coins_v = match field("paid_coins") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("paid_coins"))?, None => return Err(err("paid_coins")) };
-        let total_plots_v = match field("total_plots") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("total_plots"))?, None => return Err(err("total_plots")) };
-        let message_v = match field("message") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("message"))?, None => return Err(err("message")) };
+        let paid_coins_v = match field("paid_coins") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("paid_coins"))?, None => return Err(err("paid_coins")) };
+        let total_plots_v = match field("total_plots") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("total_plots"))?, None => return Err(err("total_plots")) };
+        let message_v = match field("message") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("message"))?, None => return Err(err("message")) };
         Ok(Self { paid_coins: paid_coins_v, total_plots: total_plots_v, message: message_v })
     }
 }
@@ -649,17 +672,17 @@ pub struct CropMatured {
 impl CropMatured {
     pub const TYPE_NAME: &'static str = "crop-matured";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(4);
-        entries.push(("crop_id", ValueTree::str(self.crop_id.as_str())));
-        entries.push(("icon", ValueTree::str(self.icon.as_str())));
-        entries.push(("message", ValueTree::str(self.message.as_str())));
-        entries.push(("plot_index", ValueTree::u32(self.plot_index)));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(4);
+        entries.push(("crop_id", tree_str(self.crop_id.as_str())));
+        entries.push(("icon", tree_str(self.icon.as_str())));
+        entries.push(("message", tree_str(self.message.as_str())));
+        entries.push(("plot_index", tree_u32(self.plot_index)));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -668,12 +691,12 @@ impl CropMatured {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let crop_id_v = match field("crop_id") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("crop_id"))?, None => return Err(err("crop_id")) };
-        let icon_v = match field("icon") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("icon"))?, None => return Err(err("icon")) };
-        let plot_index_v = match field("plot_index") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("plot_index"))?, None => return Err(err("plot_index")) };
-        let message_v = match field("message") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("message"))?, None => return Err(err("message")) };
+        let crop_id_v = match field("crop_id") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("crop_id"))?, None => return Err(err("crop_id")) };
+        let icon_v = match field("icon") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("icon"))?, None => return Err(err("icon")) };
+        let plot_index_v = match field("plot_index") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("plot_index"))?, None => return Err(err("plot_index")) };
+        let message_v = match field("message") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("message"))?, None => return Err(err("message")) };
         Ok(Self { crop_id: crop_id_v, icon: icon_v, plot_index: plot_index_v, message: message_v })
     }
 }
@@ -789,21 +812,21 @@ pub struct PlotView {
 impl PlotView {
     pub const TYPE_NAME: &'static str = "plot-view";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(8);
-        if let Some(v) = &self.crop_id { entries.push(("crop_id", ValueTree::str(v.as_str()))); }
-        if let Some(v) = &self.grow_time { entries.push(("grow_time", ValueTree::u64(*v))); }
-        if let Some(v) = &self.icon { entries.push(("icon", ValueTree::str(v.as_str()))); }
-        entries.push(("index", ValueTree::u32(self.index)));
-        entries.push(("is_empty", ValueTree::bool(self.is_empty)));
-        entries.push(("is_ready", ValueTree::bool(self.is_ready)));
-        if let Some(v) = &self.planted_at { entries.push(("planted_at", ValueTree::u64(*v))); }
-        if let Some(v) = &self.ready_at { entries.push(("ready_at", ValueTree::u64(*v))); }
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(8);
+        if let Some(v) = &self.crop_id { entries.push(("crop_id", tree_str(v.as_str()))); }
+        if let Some(v) = &self.grow_time { entries.push(("grow_time", tree_u64(*v))); }
+        if let Some(v) = &self.icon { entries.push(("icon", tree_str(v.as_str()))); }
+        entries.push(("index", tree_u32(self.index)));
+        entries.push(("is_empty", tree_bool(self.is_empty)));
+        entries.push(("is_ready", tree_bool(self.is_ready)));
+        if let Some(v) = &self.planted_at { entries.push(("planted_at", tree_u64(*v))); }
+        if let Some(v) = &self.ready_at { entries.push(("ready_at", tree_u64(*v))); }
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -812,16 +835,16 @@ impl PlotView {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let index_v = match field("index") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("index"))?, None => return Err(err("index")) };
-        let is_empty_v = match field("is_empty") { Some(i0) => value.bool_at(i0).ok_or_else(|| err("is_empty"))?, None => return Err(err("is_empty")) };
-        let is_ready_v = match field("is_ready") { Some(i0) => value.bool_at(i0).ok_or_else(|| err("is_ready"))?, None => return Err(err("is_ready")) };
-        let crop_id_v = match field("crop_id") { Some(i0) => Some(value.str_at(i0).map(str::to_string).ok_or_else(|| err("crop_id"))?), None => None };
-        let icon_v = match field("icon") { Some(i0) => Some(value.str_at(i0).map(str::to_string).ok_or_else(|| err("icon"))?), None => None };
-        let planted_at_v = match field("planted_at") { Some(i0) => Some(value.u64_at(i0).ok_or_else(|| err("planted_at"))?), None => None };
-        let ready_at_v = match field("ready_at") { Some(i0) => Some(value.u64_at(i0).ok_or_else(|| err("ready_at"))?), None => None };
-        let grow_time_v = match field("grow_time") { Some(i0) => Some(value.u64_at(i0).ok_or_else(|| err("grow_time"))?), None => None };
+        let index_v = match field("index") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("index"))?, None => return Err(err("index")) };
+        let is_empty_v = match field("is_empty") { Some(i0) => bool_at(value, i0).ok_or_else(|| err("is_empty"))?, None => return Err(err("is_empty")) };
+        let is_ready_v = match field("is_ready") { Some(i0) => bool_at(value, i0).ok_or_else(|| err("is_ready"))?, None => return Err(err("is_ready")) };
+        let crop_id_v = match field("crop_id") { Some(i0) => Some(str_at(value, i0).map(str::to_string).ok_or_else(|| err("crop_id"))?), None => None };
+        let icon_v = match field("icon") { Some(i0) => Some(str_at(value, i0).map(str::to_string).ok_or_else(|| err("icon"))?), None => None };
+        let planted_at_v = match field("planted_at") { Some(i0) => Some(u64_at(value, i0).ok_or_else(|| err("planted_at"))?), None => None };
+        let ready_at_v = match field("ready_at") { Some(i0) => Some(u64_at(value, i0).ok_or_else(|| err("ready_at"))?), None => None };
+        let grow_time_v = match field("grow_time") { Some(i0) => Some(u64_at(value, i0).ok_or_else(|| err("grow_time"))?), None => None };
         Ok(Self { index: index_v, is_empty: is_empty_v, is_ready: is_ready_v, crop_id: crop_id_v, icon: icon_v, planted_at: planted_at_v, ready_at: ready_at_v, grow_time: grow_time_v })
     }
 }
@@ -836,16 +859,16 @@ pub struct SeedStackView {
 impl SeedStackView {
     pub const TYPE_NAME: &'static str = "seed-stack-view";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(3);
-        entries.push(("amount", ValueTree::u32(self.amount)));
-        entries.push(("icon", ValueTree::str(self.icon.as_str())));
-        entries.push(("id", ValueTree::str(self.id.as_str())));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(3);
+        entries.push(("amount", tree_u32(self.amount)));
+        entries.push(("icon", tree_str(self.icon.as_str())));
+        entries.push(("id", tree_str(self.id.as_str())));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -854,11 +877,11 @@ impl SeedStackView {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let id_v = match field("id") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("id"))?, None => return Err(err("id")) };
-        let icon_v = match field("icon") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("icon"))?, None => return Err(err("icon")) };
-        let amount_v = match field("amount") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("amount"))?, None => return Err(err("amount")) };
+        let id_v = match field("id") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("id"))?, None => return Err(err("id")) };
+        let icon_v = match field("icon") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("icon"))?, None => return Err(err("icon")) };
+        let amount_v = match field("amount") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("amount"))?, None => return Err(err("amount")) };
         Ok(Self { id: id_v, icon: icon_v, amount: amount_v })
     }
 }
@@ -875,18 +898,18 @@ pub struct CropStackView {
 impl CropStackView {
     pub const TYPE_NAME: &'static str = "crop-stack-view";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(5);
-        entries.push(("amount", ValueTree::u32(self.amount)));
-        entries.push(("icon", ValueTree::str(self.icon.as_str())));
-        entries.push(("id", ValueTree::str(self.id.as_str())));
-        entries.push(("total_sell_value", ValueTree::u32(self.total_sell_value)));
-        entries.push(("unit_sell_price", ValueTree::u32(self.unit_sell_price)));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(5);
+        entries.push(("amount", tree_u32(self.amount)));
+        entries.push(("icon", tree_str(self.icon.as_str())));
+        entries.push(("id", tree_str(self.id.as_str())));
+        entries.push(("total_sell_value", tree_u32(self.total_sell_value)));
+        entries.push(("unit_sell_price", tree_u32(self.unit_sell_price)));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -895,13 +918,13 @@ impl CropStackView {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let id_v = match field("id") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("id"))?, None => return Err(err("id")) };
-        let icon_v = match field("icon") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("icon"))?, None => return Err(err("icon")) };
-        let amount_v = match field("amount") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("amount"))?, None => return Err(err("amount")) };
-        let unit_sell_price_v = match field("unit_sell_price") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("unit_sell_price"))?, None => return Err(err("unit_sell_price")) };
-        let total_sell_value_v = match field("total_sell_value") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("total_sell_value"))?, None => return Err(err("total_sell_value")) };
+        let id_v = match field("id") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("id"))?, None => return Err(err("id")) };
+        let icon_v = match field("icon") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("icon"))?, None => return Err(err("icon")) };
+        let amount_v = match field("amount") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("amount"))?, None => return Err(err("amount")) };
+        let unit_sell_price_v = match field("unit_sell_price") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("unit_sell_price"))?, None => return Err(err("unit_sell_price")) };
+        let total_sell_value_v = match field("total_sell_value") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("total_sell_value"))?, None => return Err(err("total_sell_value")) };
         Ok(Self { id: id_v, icon: icon_v, amount: amount_v, unit_sell_price: unit_sell_price_v, total_sell_value: total_sell_value_v })
     }
 }
@@ -924,24 +947,24 @@ pub struct MarketListingView {
 impl MarketListingView {
     pub const TYPE_NAME: &'static str = "market-listing-view";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(11);
-        entries.push(("base_buy_price", ValueTree::u32(self.base_buy_price)));
-        entries.push(("base_sell_price", ValueTree::u32(self.base_sell_price)));
-        entries.push(("buy_price", ValueTree::u32(self.buy_price)));
-        entries.push(("grow_time", ValueTree::u64(self.grow_time)));
-        entries.push(("icon", ValueTree::str(self.icon.as_str())));
-        entries.push(("id", ValueTree::str(self.id.as_str())));
-        entries.push(("is_modified", ValueTree::bool(self.is_modified)));
-        entries.push(("modifier", ValueTree::f64(self.modifier)));
-        entries.push(("profit_per_seed", ValueTree::s32(self.profit_per_seed)));
-        entries.push(("sell_price", ValueTree::u32(self.sell_price)));
-        entries.push(("trend_percent", ValueTree::s32(self.trend_percent)));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(11);
+        entries.push(("base_buy_price", tree_u32(self.base_buy_price)));
+        entries.push(("base_sell_price", tree_u32(self.base_sell_price)));
+        entries.push(("buy_price", tree_u32(self.buy_price)));
+        entries.push(("grow_time", tree_u64(self.grow_time)));
+        entries.push(("icon", tree_str(self.icon.as_str())));
+        entries.push(("id", tree_str(self.id.as_str())));
+        entries.push(("is_modified", tree_bool(self.is_modified)));
+        entries.push(("modifier", tree_f64(self.modifier)));
+        entries.push(("profit_per_seed", tree_s32(self.profit_per_seed)));
+        entries.push(("sell_price", tree_u32(self.sell_price)));
+        entries.push(("trend_percent", tree_s32(self.trend_percent)));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -950,19 +973,19 @@ impl MarketListingView {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let id_v = match field("id") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("id"))?, None => return Err(err("id")) };
-        let icon_v = match field("icon") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("icon"))?, None => return Err(err("icon")) };
-        let base_buy_price_v = match field("base_buy_price") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("base_buy_price"))?, None => return Err(err("base_buy_price")) };
-        let base_sell_price_v = match field("base_sell_price") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("base_sell_price"))?, None => return Err(err("base_sell_price")) };
-        let buy_price_v = match field("buy_price") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("buy_price"))?, None => return Err(err("buy_price")) };
-        let sell_price_v = match field("sell_price") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("sell_price"))?, None => return Err(err("sell_price")) };
-        let grow_time_v = match field("grow_time") { Some(i0) => value.u64_at(i0).ok_or_else(|| err("grow_time"))?, None => return Err(err("grow_time")) };
-        let modifier_v = match field("modifier") { Some(i0) => value.f64_at(i0).ok_or_else(|| err("modifier"))?, None => return Err(err("modifier")) };
-        let profit_per_seed_v = match field("profit_per_seed") { Some(i0) => value.s32_at(i0).ok_or_else(|| err("profit_per_seed"))?, None => return Err(err("profit_per_seed")) };
-        let trend_percent_v = match field("trend_percent") { Some(i0) => value.s32_at(i0).ok_or_else(|| err("trend_percent"))?, None => return Err(err("trend_percent")) };
-        let is_modified_v = match field("is_modified") { Some(i0) => value.bool_at(i0).ok_or_else(|| err("is_modified"))?, None => return Err(err("is_modified")) };
+        let id_v = match field("id") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("id"))?, None => return Err(err("id")) };
+        let icon_v = match field("icon") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("icon"))?, None => return Err(err("icon")) };
+        let base_buy_price_v = match field("base_buy_price") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("base_buy_price"))?, None => return Err(err("base_buy_price")) };
+        let base_sell_price_v = match field("base_sell_price") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("base_sell_price"))?, None => return Err(err("base_sell_price")) };
+        let buy_price_v = match field("buy_price") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("buy_price"))?, None => return Err(err("buy_price")) };
+        let sell_price_v = match field("sell_price") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("sell_price"))?, None => return Err(err("sell_price")) };
+        let grow_time_v = match field("grow_time") { Some(i0) => u64_at(value, i0).ok_or_else(|| err("grow_time"))?, None => return Err(err("grow_time")) };
+        let modifier_v = match field("modifier") { Some(i0) => f64_at(value, i0).ok_or_else(|| err("modifier"))?, None => return Err(err("modifier")) };
+        let profit_per_seed_v = match field("profit_per_seed") { Some(i0) => s32_at(value, i0).ok_or_else(|| err("profit_per_seed"))?, None => return Err(err("profit_per_seed")) };
+        let trend_percent_v = match field("trend_percent") { Some(i0) => s32_at(value, i0).ok_or_else(|| err("trend_percent"))?, None => return Err(err("trend_percent")) };
+        let is_modified_v = match field("is_modified") { Some(i0) => bool_at(value, i0).ok_or_else(|| err("is_modified"))?, None => return Err(err("is_modified")) };
         Ok(Self { id: id_v, icon: icon_v, base_buy_price: base_buy_price_v, base_sell_price: base_sell_price_v, buy_price: buy_price_v, sell_price: sell_price_v, grow_time: grow_time_v, modifier: modifier_v, profit_per_seed: profit_per_seed_v, trend_percent: trend_percent_v, is_modified: is_modified_v })
     }
 }
@@ -998,36 +1021,36 @@ pub struct FarmView {
 impl FarmView {
     pub const TYPE_NAME: &'static str = "farm-view";
 
-    pub fn to_value_tree(&self) -> ValueTree {
-        let mut entries: Vec<(&str, ValueTree)> = Vec::with_capacity(23);
-        entries.push(("action_message", ValueTree::str(self.action_message.as_str())));
-        entries.push(("can_buy_plot", ValueTree::bool(self.can_buy_plot)));
-        entries.push(("can_rotate_market", ValueTree::bool(self.can_rotate_market)));
-        entries.push(("coins", ValueTree::u32(self.coins)));
-        entries.push(("crop_catalog_size", ValueTree::u32(self.crop_catalog_size)));
-        entries.push(("crops", ValueTree::seq(self.crops.iter().map(|e1| e1.to_value_tree()).collect())));
-        entries.push(("growing_crops", ValueTree::u32(self.growing_crops)));
-        entries.push(("manual_rotate_cost", ValueTree::u32(self.manual_rotate_cost)));
-        entries.push(("market_listings", ValueTree::seq(self.market_listings.iter().map(|e1| e1.to_value_tree()).collect())));
-        entries.push(("market_rotation_ticks", ValueTree::u64(self.market_rotation_ticks)));
-        entries.push(("market_trend", ValueTree::f64(self.market_trend)));
-        entries.push(("market_trend_percent", ValueTree::s32(self.market_trend_percent)));
-        entries.push(("next_market_rotation_tick", ValueTree::u64(self.next_market_rotation_tick)));
-        entries.push(("next_plot_price", ValueTree::u32(self.next_plot_price)));
-        entries.push(("plot_price_growth", ValueTree::f64(self.plot_price_growth)));
-        entries.push(("plots", ValueTree::seq(self.plots.iter().map(|e1| e1.to_value_tree()).collect())));
-        entries.push(("ready_to_harvest", ValueTree::u32(self.ready_to_harvest)));
-        entries.push(("seeds", ValueTree::seq(self.seeds.iter().map(|e1| e1.to_value_tree()).collect())));
-        entries.push(("tick", ValueTree::u64(self.tick)));
-        entries.push(("total_barn_value", ValueTree::u32(self.total_barn_value)));
-        entries.push(("total_crops", ValueTree::u32(self.total_crops)));
-        entries.push(("total_plots", ValueTree::u32(self.total_plots)));
-        entries.push(("total_seeds", ValueTree::u32(self.total_seeds)));
-        ValueTree::map(entries)
+    pub fn to_value_tree(&self) -> Tree {
+        let mut entries: Vec<(&str, Tree)> = Vec::with_capacity(23);
+        entries.push(("action_message", tree_str(self.action_message.as_str())));
+        entries.push(("can_buy_plot", tree_bool(self.can_buy_plot)));
+        entries.push(("can_rotate_market", tree_bool(self.can_rotate_market)));
+        entries.push(("coins", tree_u32(self.coins)));
+        entries.push(("crop_catalog_size", tree_u32(self.crop_catalog_size)));
+        entries.push(("crops", tree_seq(self.crops.iter().map(|e1| e1.to_value_tree()).collect())));
+        entries.push(("growing_crops", tree_u32(self.growing_crops)));
+        entries.push(("manual_rotate_cost", tree_u32(self.manual_rotate_cost)));
+        entries.push(("market_listings", tree_seq(self.market_listings.iter().map(|e1| e1.to_value_tree()).collect())));
+        entries.push(("market_rotation_ticks", tree_u64(self.market_rotation_ticks)));
+        entries.push(("market_trend", tree_f64(self.market_trend)));
+        entries.push(("market_trend_percent", tree_s32(self.market_trend_percent)));
+        entries.push(("next_market_rotation_tick", tree_u64(self.next_market_rotation_tick)));
+        entries.push(("next_plot_price", tree_u32(self.next_plot_price)));
+        entries.push(("plot_price_growth", tree_f64(self.plot_price_growth)));
+        entries.push(("plots", tree_seq(self.plots.iter().map(|e1| e1.to_value_tree()).collect())));
+        entries.push(("ready_to_harvest", tree_u32(self.ready_to_harvest)));
+        entries.push(("seeds", tree_seq(self.seeds.iter().map(|e1| e1.to_value_tree()).collect())));
+        entries.push(("tick", tree_u64(self.tick)));
+        entries.push(("total_barn_value", tree_u32(self.total_barn_value)));
+        entries.push(("total_crops", tree_u32(self.total_crops)));
+        entries.push(("total_plots", tree_u32(self.total_plots)));
+        entries.push(("total_seeds", tree_u32(self.total_seeds)));
+        tree_map(entries)
     }
 
     pub fn to_structured_value(&self) -> StructuredValue {
-        self.to_value_tree().build()
+        build(self.to_value_tree())
     }
 
     /// Decodes the root mapping; the empty value decodes as a mapping without fields.
@@ -1036,31 +1059,31 @@ impl FarmView {
     }
 
     pub fn decode_at(value: &StructuredValue, node: Option<u32>) -> Result<Self, ModelError> {
-        let field = |key: &str| node.and_then(|n| value.get_field(n, key));
+        let field = |key: &str| node.and_then(|n| get_field(value, n, key));
         let err = |field: &'static str| ModelError::InvalidField { type_name: Self::TYPE_NAME, field };
-        let tick_v = match field("tick") { Some(i0) => value.u64_at(i0).ok_or_else(|| err("tick"))?, None => return Err(err("tick")) };
-        let coins_v = match field("coins") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("coins"))?, None => return Err(err("coins")) };
-        let total_plots_v = match field("total_plots") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("total_plots"))?, None => return Err(err("total_plots")) };
-        let ready_to_harvest_v = match field("ready_to_harvest") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("ready_to_harvest"))?, None => return Err(err("ready_to_harvest")) };
-        let growing_crops_v = match field("growing_crops") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("growing_crops"))?, None => return Err(err("growing_crops")) };
-        let total_seeds_v = match field("total_seeds") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("total_seeds"))?, None => return Err(err("total_seeds")) };
-        let total_crops_v = match field("total_crops") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("total_crops"))?, None => return Err(err("total_crops")) };
-        let total_barn_value_v = match field("total_barn_value") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("total_barn_value"))?, None => return Err(err("total_barn_value")) };
-        let next_plot_price_v = match field("next_plot_price") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("next_plot_price"))?, None => return Err(err("next_plot_price")) };
-        let plot_price_growth_v = match field("plot_price_growth") { Some(i0) => value.f64_at(i0).ok_or_else(|| err("plot_price_growth"))?, None => return Err(err("plot_price_growth")) };
-        let can_buy_plot_v = match field("can_buy_plot") { Some(i0) => value.bool_at(i0).ok_or_else(|| err("can_buy_plot"))?, None => return Err(err("can_buy_plot")) };
-        let manual_rotate_cost_v = match field("manual_rotate_cost") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("manual_rotate_cost"))?, None => return Err(err("manual_rotate_cost")) };
-        let can_rotate_market_v = match field("can_rotate_market") { Some(i0) => value.bool_at(i0).ok_or_else(|| err("can_rotate_market"))?, None => return Err(err("can_rotate_market")) };
-        let crop_catalog_size_v = match field("crop_catalog_size") { Some(i0) => value.u32_at(i0).ok_or_else(|| err("crop_catalog_size"))?, None => return Err(err("crop_catalog_size")) };
-        let market_trend_v = match field("market_trend") { Some(i0) => value.f64_at(i0).ok_or_else(|| err("market_trend"))?, None => return Err(err("market_trend")) };
-        let market_trend_percent_v = match field("market_trend_percent") { Some(i0) => value.s32_at(i0).ok_or_else(|| err("market_trend_percent"))?, None => return Err(err("market_trend_percent")) };
-        let market_rotation_ticks_v = match field("market_rotation_ticks") { Some(i0) => value.u64_at(i0).ok_or_else(|| err("market_rotation_ticks"))?, None => return Err(err("market_rotation_ticks")) };
-        let next_market_rotation_tick_v = match field("next_market_rotation_tick") { Some(i0) => value.u64_at(i0).ok_or_else(|| err("next_market_rotation_tick"))?, None => return Err(err("next_market_rotation_tick")) };
-        let action_message_v = match field("action_message") { Some(i0) => value.str_at(i0).map(str::to_string).ok_or_else(|| err("action_message"))?, None => return Err(err("action_message")) };
-        let plots_v = match field("plots") { Some(i0) => match value.seq_at(i0) { Some(items) => items.iter().map(|&i1| PlotView::decode_at(value, Some(i1))).collect::<Result<Vec<_>, ModelError>>(), None => Err(err("plots")) }?, None => return Err(err("plots")) };
-        let seeds_v = match field("seeds") { Some(i0) => match value.seq_at(i0) { Some(items) => items.iter().map(|&i1| SeedStackView::decode_at(value, Some(i1))).collect::<Result<Vec<_>, ModelError>>(), None => Err(err("seeds")) }?, None => return Err(err("seeds")) };
-        let crops_v = match field("crops") { Some(i0) => match value.seq_at(i0) { Some(items) => items.iter().map(|&i1| CropStackView::decode_at(value, Some(i1))).collect::<Result<Vec<_>, ModelError>>(), None => Err(err("crops")) }?, None => return Err(err("crops")) };
-        let market_listings_v = match field("market_listings") { Some(i0) => match value.seq_at(i0) { Some(items) => items.iter().map(|&i1| MarketListingView::decode_at(value, Some(i1))).collect::<Result<Vec<_>, ModelError>>(), None => Err(err("market_listings")) }?, None => return Err(err("market_listings")) };
+        let tick_v = match field("tick") { Some(i0) => u64_at(value, i0).ok_or_else(|| err("tick"))?, None => return Err(err("tick")) };
+        let coins_v = match field("coins") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("coins"))?, None => return Err(err("coins")) };
+        let total_plots_v = match field("total_plots") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("total_plots"))?, None => return Err(err("total_plots")) };
+        let ready_to_harvest_v = match field("ready_to_harvest") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("ready_to_harvest"))?, None => return Err(err("ready_to_harvest")) };
+        let growing_crops_v = match field("growing_crops") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("growing_crops"))?, None => return Err(err("growing_crops")) };
+        let total_seeds_v = match field("total_seeds") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("total_seeds"))?, None => return Err(err("total_seeds")) };
+        let total_crops_v = match field("total_crops") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("total_crops"))?, None => return Err(err("total_crops")) };
+        let total_barn_value_v = match field("total_barn_value") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("total_barn_value"))?, None => return Err(err("total_barn_value")) };
+        let next_plot_price_v = match field("next_plot_price") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("next_plot_price"))?, None => return Err(err("next_plot_price")) };
+        let plot_price_growth_v = match field("plot_price_growth") { Some(i0) => f64_at(value, i0).ok_or_else(|| err("plot_price_growth"))?, None => return Err(err("plot_price_growth")) };
+        let can_buy_plot_v = match field("can_buy_plot") { Some(i0) => bool_at(value, i0).ok_or_else(|| err("can_buy_plot"))?, None => return Err(err("can_buy_plot")) };
+        let manual_rotate_cost_v = match field("manual_rotate_cost") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("manual_rotate_cost"))?, None => return Err(err("manual_rotate_cost")) };
+        let can_rotate_market_v = match field("can_rotate_market") { Some(i0) => bool_at(value, i0).ok_or_else(|| err("can_rotate_market"))?, None => return Err(err("can_rotate_market")) };
+        let crop_catalog_size_v = match field("crop_catalog_size") { Some(i0) => u32_at(value, i0).ok_or_else(|| err("crop_catalog_size"))?, None => return Err(err("crop_catalog_size")) };
+        let market_trend_v = match field("market_trend") { Some(i0) => f64_at(value, i0).ok_or_else(|| err("market_trend"))?, None => return Err(err("market_trend")) };
+        let market_trend_percent_v = match field("market_trend_percent") { Some(i0) => s32_at(value, i0).ok_or_else(|| err("market_trend_percent"))?, None => return Err(err("market_trend_percent")) };
+        let market_rotation_ticks_v = match field("market_rotation_ticks") { Some(i0) => u64_at(value, i0).ok_or_else(|| err("market_rotation_ticks"))?, None => return Err(err("market_rotation_ticks")) };
+        let next_market_rotation_tick_v = match field("next_market_rotation_tick") { Some(i0) => u64_at(value, i0).ok_or_else(|| err("next_market_rotation_tick"))?, None => return Err(err("next_market_rotation_tick")) };
+        let action_message_v = match field("action_message") { Some(i0) => str_at(value, i0).map(str::to_string).ok_or_else(|| err("action_message"))?, None => return Err(err("action_message")) };
+        let plots_v = match field("plots") { Some(i0) => match seq_at(value, i0) { Some(items) => items.iter().map(|&i1| PlotView::decode_at(value, Some(i1))).collect::<Result<Vec<_>, ModelError>>(), None => Err(err("plots")) }?, None => return Err(err("plots")) };
+        let seeds_v = match field("seeds") { Some(i0) => match seq_at(value, i0) { Some(items) => items.iter().map(|&i1| SeedStackView::decode_at(value, Some(i1))).collect::<Result<Vec<_>, ModelError>>(), None => Err(err("seeds")) }?, None => return Err(err("seeds")) };
+        let crops_v = match field("crops") { Some(i0) => match seq_at(value, i0) { Some(items) => items.iter().map(|&i1| CropStackView::decode_at(value, Some(i1))).collect::<Result<Vec<_>, ModelError>>(), None => Err(err("crops")) }?, None => return Err(err("crops")) };
+        let market_listings_v = match field("market_listings") { Some(i0) => match seq_at(value, i0) { Some(items) => items.iter().map(|&i1| MarketListingView::decode_at(value, Some(i1))).collect::<Result<Vec<_>, ModelError>>(), None => Err(err("market_listings")) }?, None => return Err(err("market_listings")) };
         Ok(Self { tick: tick_v, coins: coins_v, total_plots: total_plots_v, ready_to_harvest: ready_to_harvest_v, growing_crops: growing_crops_v, total_seeds: total_seeds_v, total_crops: total_crops_v, total_barn_value: total_barn_value_v, next_plot_price: next_plot_price_v, plot_price_growth: plot_price_growth_v, can_buy_plot: can_buy_plot_v, manual_rotate_cost: manual_rotate_cost_v, can_rotate_market: can_rotate_market_v, crop_catalog_size: crop_catalog_size_v, market_trend: market_trend_v, market_trend_percent: market_trend_percent_v, market_rotation_ticks: market_rotation_ticks_v, next_market_rotation_tick: next_market_rotation_tick_v, action_message: action_message_v, plots: plots_v, seeds: seeds_v, crops: crops_v, market_listings: market_listings_v })
     }
 }

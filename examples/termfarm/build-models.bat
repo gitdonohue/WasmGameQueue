@@ -1,0 +1,6 @@
+@echo off
+rem Regenerates the Rust and C# model codecs from model\termfarm.wit. Pass -Check to only verify they are up to date.
+setlocal
+cd /d "%~dp0rust"
+pwsh -NoProfile -Command ". ./env.ps1; & '%~dp0model\generate.ps1' %*; exit $LASTEXITCODE"
+exit /b %ERRORLEVEL%

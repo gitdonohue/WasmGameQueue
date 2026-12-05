@@ -86,10 +86,10 @@ public sealed class TermFarmEndToEndTests
         Assert.Equal(2u, session.CurrentFarm.GrowingCrops);
 
         // Next WASM event horizon must now equal the planted crop's exact grow_time!
-        Assert.Equal(chosenSeed.GrowTimeTicks, session.NextEventTick);
+        Assert.Equal(chosenSeed.GrowTime, session.NextEventTick);
 
         // 3. Fast-forward to crop maturity -> triggers autonomous crop.matured step-next-event!
-        (ResponseEnvelope ffResp, IReadOnlyList<string> notes) = session.FastForward(chosenSeed.GrowTimeTicks);
+        (ResponseEnvelope ffResp, IReadOnlyList<string> notes) = session.FastForward(chosenSeed.GrowTime);
         Assert.Single(ffResp.ScheduledSteps);
         Assert.Equal(2, notes.Count);
         Assert.All(notes, n => Assert.Contains("ready to harvest", n));

@@ -17,6 +17,19 @@ An end-to-end idle farming game built on **WasmGameQueue**, adapting the game me
 - **Rust Terminal UI CLI (`examples/termfarm/rust/`)**: A 100% Rust host + front-end over [`runtimes/rust`](../../runtimes/rust), built with **ratatui**, with the same tabs and keys as the Termina CLI. `crates/client` (`termfarm-client`) is the game-data-free session controller; `crates/cli` (`termfarm-cli`, binary `termfarm`) is the TUI. Its `InitSession` profile matches the .NET client, so `.wgqi` archives replay identically on either host.
 - **Windows Desktop UI (`examples/termfarm/dotnet/src/TermFarm.App/`)**: Native `.NET 10` **Windows App SDK (WinUI 3)** unpackaged desktop front-end sharing the exact same thin `TermFarm.Client` controller, Rust artifacts, and `.wgqi` session archive.
 
+## Typed game data (`model/termfarm.wit`)
+
+The game data that crosses the WIT boundary inside `structured-value` arenas is declared once in [`model/termfarm.wit`](model/termfarm.wit): the `command` and `event` variants, the `farm-view` response and the `crop-catalog` / `economy-config` static data packs. [`tools/wit-model-gen`](../../tools/wit-model-gen/README.md) generates typed codecs from it:
+
+| Generated file | Used by |
+| --- | --- |
+| `gamelogic/logic/src/model.generated.rs` | The Rust guest (decodes commands and data packs, encodes events and the farm view) |
+| `gamelogic/data/src/model.generated.rs` | The static data packs |
+| `rust/crates/client/src/model.generated.rs` | The Rust client |
+| `model/TermFarm.Model.generated.cs` (`TermFarm.Model` project) | The .NET clients |
+
+The component still exports only `wasm-game-queue:core/guest-logic`, and the encoded bytes are the same as the earlier hand-written code, so recordings, saves and the static data packs are unchanged. After editing the WIT, run `build-models.bat` (or `pwsh model/generate.ps1`), then `build-gamelogic.bat`. The model is the same as [`termfarm2`](../termfarm2/model/termfarm2.wit)'s, so both guests stay interchangeable.
+
 ## Quick Start
 
 On Windows, each front-end has a launcher in `examples/termfarm/`. The CLI launchers pass their arguments to the game:
@@ -27,7 +40,7 @@ On Windows, each front-end has a launcher in `examples/termfarm/`. The CLI launc
 | .NET Termina CLI | `run-dotnet-cli.bat` |
 | WinUI 3 desktop app | `run-desktop.bat` |
 
-`build-gamelogic.bat` rebuilds the game logic and static data artifacts (it runs `gamelogic/build.ps1`).
+`build-gamelogic.bat` rebuilds the game logic and static data artifacts (it runs `gamelogic/build.ps1`). `build-models.bat` regenerates the typed model code from `model/termfarm.wit` (see below); pass `-Check` to only verify it is up to date.
 
 ### Run the Cross-Platform Termina Terminal UI (CLI)
 

@@ -859,7 +859,7 @@ public sealed class MainWindow : Window
                 : $"📉 {item.TrendPercent}% price modifier";
             stack.Children.Add(new TextBlock
             {
-                Text = $"⏱ Grow Time: {FarmView.FormatDuration(item.GrowTimeTicks)}   •   {modLabel}",
+                Text = $"⏱ Grow Time: {FarmView.FormatDuration(item.GrowTime)}   •   {modLabel}",
                 FontSize = 12,
                 Foreground = BrushFromHex(0x97, 0xB3, 0xC2),
             });

@@ -1,106 +1,76 @@
+#[path = "model.generated.rs"]
+pub mod model;
+
+use model::{CropCatalog, CropDef, EconomyConfig};
 use wasm_game_queue_packager::{DataLoadMode, DataPack, encode_payload};
-use wasm_game_queue_protocol::ValueTree;
 
 pub const GAME_ID: &str = "termfarm";
 pub const CROPS_NAMESPACE: &str = "termfarm.crops";
 pub const ECONOMY_NAMESPACE: &str = "termfarm.economy";
 
-#[derive(Clone, Copy, Debug)]
-pub struct CropDefinition {
-    pub id: &'static str,
-    pub icon: &'static str,
-    pub grow_time_seconds: u64,
-    pub base_buy_price: u32,
-    pub base_sell_price: u32,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct EconomyDefinition {
-    pub starting_coins: u32,
-    pub initial_plots: u32,
-    pub base_plot_price: f64,
-    pub plot_price_growth: f64,
-    pub market_rotation_ticks: u64,
-    pub market_max_items: u32,
-    pub manual_rotate_cost: u32,
-    pub min_modifier: f64,
-    pub max_modifier: f64,
+fn crop(id: &str, icon: &str, grow_time: u64, base_buy_price: u32, base_sell_price: u32) -> CropDef {
+    CropDef {
+        id: id.to_string(),
+        icon: Some(icon.to_string()),
+        grow_time,
+        base_buy_price,
+        base_sell_price,
+    }
 }
 
 /// Exact 13 crops from `indium114/termfarm/src/crops.rs`.
-pub const BASE_CROPS: &[CropDefinition] = &[
-    CropDefinition { id: "wheat",      icon: "🌾", grow_time_seconds: 60 * 5,  base_buy_price: 5,  base_sell_price: 8  },
-    CropDefinition { id: "carrot",     icon: "🥕", grow_time_seconds: 60 * 8,  base_buy_price: 8,  base_sell_price: 13 },
-    CropDefinition { id: "corn",       icon: "🌽", grow_time_seconds: 60 * 7,  base_buy_price: 9,  base_sell_price: 11 },
-    CropDefinition { id: "potato",     icon: "🥔", grow_time_seconds: 60 * 9,  base_buy_price: 3,  base_sell_price: 4  },
-    CropDefinition { id: "tomato",     icon: "🍅", grow_time_seconds: 60 * 7,  base_buy_price: 11, base_sell_price: 15 },
-    CropDefinition { id: "strawberry", icon: "🍓", grow_time_seconds: 60 * 12, base_buy_price: 20, base_sell_price: 30 },
-    CropDefinition { id: "grape",      icon: "🍇", grow_time_seconds: 60 * 15, base_buy_price: 23, base_sell_price: 25 },
-    CropDefinition { id: "watermelon", icon: "🍉", grow_time_seconds: 60 * 20, base_buy_price: 30, base_sell_price: 35 },
-    CropDefinition { id: "broccoli",   icon: "🥦", grow_time_seconds: 60 * 8,  base_buy_price: 4,  base_sell_price: 7  },
-    CropDefinition { id: "avocado",    icon: "🥑", grow_time_seconds: 60 * 5,  base_buy_price: 6,  base_sell_price: 9  },
-    CropDefinition { id: "mango",      icon: "🥭", grow_time_seconds: 60 * 15, base_buy_price: 14, base_sell_price: 20 },
-    CropDefinition { id: "cantaloupe", icon: "🍈", grow_time_seconds: 60 * 20, base_buy_price: 15, base_sell_price: 25 },
-    CropDefinition { id: "lemon",      icon: "🍋", grow_time_seconds: 60 * 8,  base_buy_price: 10, base_sell_price: 12 },
-];
+pub fn base_crops() -> Vec<CropDef> {
+    vec![
+        crop("wheat",      "🌾", 60 * 5,  5,  8),
+        crop("carrot",     "🥕", 60 * 8,  8,  13),
+        crop("corn",       "🌽", 60 * 7,  9,  11),
+        crop("potato",     "🥔", 60 * 9,  3,  4),
+        crop("tomato",     "🍅", 60 * 7,  11, 15),
+        crop("strawberry", "🍓", 60 * 12, 20, 30),
+        crop("grape",      "🍇", 60 * 15, 23, 25),
+        crop("watermelon", "🍉", 60 * 20, 30, 35),
+        crop("broccoli",   "🥦", 60 * 8,  4,  7),
+        crop("avocado",    "🥑", 60 * 5,  6,  9),
+        crop("mango",      "🥭", 60 * 15, 14, 20),
+        crop("cantaloupe", "🍈", 60 * 20, 15, 25),
+        crop("lemon",      "🍋", 60 * 8,  10, 12),
+    ]
+}
 
 /// Exact default economy parameters from `indium114/termfarm` (`init_cmd.rs`, `market.rs`, `plot_pricing.rs`).
-pub const BASE_ECONOMY: EconomyDefinition = EconomyDefinition {
-    starting_coins: 150,
-    initial_plots: 3,
-    base_plot_price: 100.0,
-    plot_price_growth: 1.5,
-    market_rotation_ticks: 4 * 60 * 60, // 14,400 ticks (4 hours at 1 tick/sec)
-    market_max_items: 3,
-    manual_rotate_cost: 350,
-    min_modifier: 0.7,
-    max_modifier: 1.3,
-};
+pub fn base_economy() -> EconomyConfig {
+    EconomyConfig {
+        starting_coins: Some(150),
+        initial_plots: Some(3),
+        base_plot_price: Some(100.0),
+        plot_price_growth: Some(1.5),
+        market_rotation_ticks: Some(4 * 60 * 60), // 14,400 ticks (4 hours at 1 tick/sec)
+        market_max_items: Some(3),
+        manual_rotate_cost: Some(350),
+        min_modifier: Some(0.7),
+        max_modifier: Some(1.3),
+    }
+}
 
 /// Live-ops seasonal overlay pack (`DataLoadMode.Overlay`) demonstrating GaaS balance updates
 /// authored in Rust data packs and delivered in-band without recompiling the WASM component.
-pub const HARVEST_FESTIVAL_OVERLAY_CROPS: &[CropDefinition] = &[
-    CropDefinition { id: "pumpkin",    icon: "🎃", grow_time_seconds: 60 * 6,  base_buy_price: 12, base_sell_price: 28 },
-    CropDefinition { id: "strawberry", icon: "🍓", grow_time_seconds: 60 * 10, base_buy_price: 20, base_sell_price: 42 },
-    CropDefinition { id: "watermelon", icon: "🍉", grow_time_seconds: 60 * 15, base_buy_price: 30, base_sell_price: 52 },
-    CropDefinition { id: "cantaloupe", icon: "🍈", grow_time_seconds: 60 * 15, base_buy_price: 15, base_sell_price: 38 },
-];
-
-pub fn build_crops_tree(crops: &[CropDefinition]) -> ValueTree {
-    let items: Vec<ValueTree> = crops
-        .iter()
-        .map(|c| {
-            ValueTree::map(vec![
-                ("base_buy_price", ValueTree::u32(c.base_buy_price)),
-                ("base_sell_price", ValueTree::u32(c.base_sell_price)),
-                ("grow_time", ValueTree::u64(c.grow_time_seconds)),
-                ("icon", ValueTree::str(c.icon)),
-                ("id", ValueTree::str(c.id)),
-            ])
-        })
-        .collect();
-
-    ValueTree::map(vec![("crops", ValueTree::seq(items))])
+pub fn harvest_festival_overlay_crops() -> Vec<CropDef> {
+    vec![
+        crop("pumpkin",    "🎃", 60 * 6,  12, 28),
+        crop("strawberry", "🍓", 60 * 10, 20, 42),
+        crop("watermelon", "🍉", 60 * 15, 30, 52),
+        crop("cantaloupe", "🍈", 60 * 15, 15, 38),
+    ]
 }
 
-pub fn build_economy_tree(econ: &EconomyDefinition) -> ValueTree {
-    ValueTree::map(vec![
-        ("base_plot_price", ValueTree::f64(econ.base_plot_price)),
-        ("initial_plots", ValueTree::u32(econ.initial_plots)),
-        ("manual_rotate_cost", ValueTree::u32(econ.manual_rotate_cost)),
-        ("market_max_items", ValueTree::u32(econ.market_max_items)),
-        ("market_rotation_ticks", ValueTree::u64(econ.market_rotation_ticks)),
-        ("max_modifier", ValueTree::f64(econ.max_modifier)),
-        ("min_modifier", ValueTree::f64(econ.min_modifier)),
-        ("plot_price_growth", ValueTree::f64(econ.plot_price_growth)),
-        ("starting_coins", ValueTree::u32(econ.starting_coins)),
-    ])
+fn catalog(crops: Vec<CropDef>) -> model::Tree {
+    CropCatalog { crops }.to_value_tree()
 }
 
 /// Returns the ordered bootstrap static data packs loaded at session genesis.
 pub fn build_bootstrap_packs() -> Vec<DataPack> {
-    let (econ_bytes, econ_sha) = encode_payload(build_economy_tree(&BASE_ECONOMY));
-    let (crops_bytes, crops_sha) = encode_payload(build_crops_tree(BASE_CROPS));
+    let (econ_bytes, econ_sha) = encode_payload(base_economy().to_value_tree());
+    let (crops_bytes, crops_sha) = encode_payload(catalog(base_crops()));
 
     vec![
         DataPack {
@@ -132,7 +102,7 @@ pub fn build_bootstrap_packs() -> Vec<DataPack> {
 
 /// Returns optional live-ops overlay static data packs available mid-session.
 pub fn build_live_ops_overlays() -> Vec<DataPack> {
-    let (fest_bytes, fest_sha) = encode_payload(build_crops_tree(HARVEST_FESTIVAL_OVERLAY_CROPS));
+    let (fest_bytes, fest_sha) = encode_payload(catalog(harvest_festival_overlay_crops()));
 
     vec![DataPack {
         id: "harvest-festival",
@@ -155,11 +125,12 @@ mod tests {
 
     #[test]
     fn base_crops_match_termfarm_count_and_unique_ids() {
-        assert_eq!(BASE_CROPS.len(), 13);
-        let ids: BTreeSet<&str> = BASE_CROPS.iter().map(|c| c.id).collect();
+        let crops = base_crops();
+        assert_eq!(crops.len(), 13);
+        let ids: BTreeSet<&str> = crops.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids.len(), 13);
-        for crop in BASE_CROPS {
-            assert!(crop.grow_time_seconds > 0);
+        for crop in &crops {
+            assert!(crop.grow_time > 0);
             assert!(crop.base_sell_price > crop.base_buy_price);
         }
     }

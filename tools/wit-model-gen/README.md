@@ -10,18 +10,21 @@ the queue, recordings and replay stay game-agnostic. The generator only replaces
 
 ```powershell
 cargo run --release --manifest-path tools/wit-model-gen/Cargo.toml -- model.wit `
-    --rust client/src/model.rs --rust-protocol wasm_game_queue_runtime::protocol `
+    --rust client/src/model.generated.rs --rust-protocol wasm_game_queue_runtime::protocol `
+    --rust-guest logic/src/model.generated.rs `
     --csharp-guest logic/Model.generated.cs --guest-namespace MyGame.Logic.Model `
     --csharp-host Model.generated.cs --host-namespace MyGame.Model
 ```
 
 Add `--check` to fail instead of writing when a generated file is out of date. See
-[`examples/termfarm2/model`](../../examples/termfarm2/model) for a complete example
+[`examples/termfarm/model`](../../examples/termfarm/model) (Rust guest) and
+[`examples/termfarm2/model`](../../examples/termfarm2/model) (C# guest) for complete examples
 (`generate.ps1`).
 
 | Output | Built on | Used by |
 | --- | --- | --- |
-| `--rust` | `StructuredValue` / `ValueTree` of `wasm-game-queue-protocol` | Rust clients and Rust guests |
+| `--rust` | `StructuredValue` / `ValueTree` of `wasm-game-queue-protocol` | Rust clients and tools such as data packagers |
+| `--rust-guest` | `VTree` / `ArenaView` and the wit-bindgen types of `runtimes/rust/crates/guest` | Rust guest components |
 | `--csharp-guest` | `VTree` / `ArenaView` of `runtimes/dotnet/guest/WasmGameQueue.Guest` and the wit-bindgen types | C# guest components (also builds in-process) |
 | `--csharp-host` | `StructuredValue` / `StructuredValueBuilder` of `WasmGameQueue.Protocol` | .NET clients, static data packagers |
 

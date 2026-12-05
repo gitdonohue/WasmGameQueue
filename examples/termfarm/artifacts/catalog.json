@@ -2,7 +2,7 @@
   "gameId": "termfarm",
   "logic": {
     "file": "termfarm_logic.wasm",
-    "sha256": "7145fce6cad1a4dd85dd80dc54533ca4222fd0df67fd044756c6160dd18b99b8"
+    "sha256": "85bcac8555c7970fd20e6843986d464a314a9a023dd7a4423d3e366f5dfc152f"
   },
   "bootstrapPacks": [
     {
