@@ -1,0 +1,54 @@
+<Project>
+  <!--
+    Debug-only, in-process build of a C# WasmGameQueue guest for the regular .NET runtime.
+
+    Import AFTER Sdk.targets from a net10.0 library that compiles the guest's sources
+    (for example <Compile Include="..\logic\*.cs" />):
+
+      <Project>
+        <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+        ...
+        <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+        <Import Project="path\to\WasmGameQueue.Guest.InProcess.targets" />
+      </Project>
+
+    It generates the wit-bindgen types (without the NativeAOT-LLVM / WASI toolchain), compiles the shared
+    guest helpers, drops the wasm export glue, and adds WasmGameQueue.Guest.InProcess.InProcessGuestInstance,
+    an IGameComponentInstance to load with WasmGameQueue.Runtime.Sandbox.InProcessGuestSandboxFactory.
+    The result is NOT sandboxed and NOT the shipped artifact. It must come after Sdk.targets so the
+    ObtainWasiSdk override below wins over wit-bindgen's.
+  -->
+  <PropertyGroup>
+    <WasmGameQueueGuestDir>$(MSBuildThisFileDirectory)..\</WasmGameQueueGuestDir>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Guest sources and generated bindings are not written against host warning sets. -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CS1591;CS8618;CS0169;CS0649</NoWarn>
+    <WitBindgenAddtionalArgs>--with-wit-results</WitBindgenAddtionalArgs>
+    <WitGeneratedFilesRoot>obj/wit_generated</WitGeneratedFilesRoot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(WasmGameQueueGuestDir)..\..\src\WasmGameQueue.Protocol\WasmGameQueue.Protocol.csproj" />
+    <ProjectReference Include="$(WasmGameQueueGuestDir)..\..\src\WasmGameQueue.Runtime\WasmGameQueue.Runtime.csproj" />
+    <PackageReference Include="BytecodeAlliance.Componentize.DotNet.WitBindgen" Version="0.8.0-preview00011" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Wit Remove="@(Wit)" />
+    <Wit Include="$(WasmGameQueueGuestDir)..\..\..\..\wit\game-queue.wit" World="game-component" />
+    <Compile Include="$(WasmGameQueueGuestDir)*.cs" LinkBase="WasmGameQueue.Guest" />
+    <Compile Include="$(MSBuildThisFileDirectory)*.cs" LinkBase="WasmGameQueue.Guest.InProcess" />
+    <Using Include="WasmGameQueue.Guest" />
+  </ItemGroup>
+
+  <!-- wit-bindgen's targets would download the WASI SDK; it is not needed to generate C# bindings. -->
+  <Target Name="ObtainWasiSdk" />
+
+  <!-- Drop the wasm export glue (UnmanagedCallersOnly entry points); InProcessGuestInstance replaces it. -->
+  <Target Name="RemoveWasmExportInterop" AfterTargets="WitCompile_BeforeCsCompile" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <Compile Remove="$(WitGeneratedFilesRoot)\**\*Interop.cs" />
+    </ItemGroup>
+  </Target>
+</Project>

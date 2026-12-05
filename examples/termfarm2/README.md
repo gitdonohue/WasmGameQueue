@@ -49,6 +49,21 @@ Options: `--new`, `--seed <u64>`, `--save <path>`, `--no-save`, `--paused`, `--a
 
 Keys: `F1-F4`/`Tab` tabs, `1/2/3` buy (`Shift` x5), `[`/`]` select seed, `P` plant, `H` harvest, `S` sell, `N` buy plot, `R` rotate market, `Space` pause, `M`/`W`/`T` time warp (+1m / +5m / +rotation), `V` server replay validation, `O` live-ops overlay, `C` snapshot, `X` new farm, `Q` quit.
 
+### Run the .NET Termina terminal UI (C# guest on the .NET runtime)
+
+```powershell
+dotnet run --project examples/termfarm2/dotnet/src/TermFarm2.Cli/TermFarm2.Cli.csproj -- [options]
+dotnet test examples/termfarm2/dotnet/TermFarm2.slnx
+```
+
+Same front-end as `termfarm/dotnet` (Termina TUI, same keys), but it hosts the C# `termfarm2` component on `runtimes/dotnet`. Its `InitSession` profile uses the same 200,000,000 fuel per call as the Rust client.
+
+#### Debugging the C# game logic (in-process guest)
+
+`--in-process-guest` (or the *TermFarm2.Cli (in-process guest, debuggable)* launch profile) runs the live session's game logic as ordinary .NET code instead of `termfarm2_logic.wasm`, so breakpoints in `gamelogic/logic/*.cs` are hit. `src/TermFarm2.Logic.InProcess` compiles those same source files (linked, not copied) and imports the shared [`WasmGameQueue.Guest.InProcess.targets`](../../runtimes/dotnet/guest/WasmGameQueue.Guest/InProcess/WasmGameQueue.Guest.InProcess.targets). That file generates the WIT types and adds the game-agnostic `InProcessGuestInstance` adapter, which `WasmGameQueue.Runtime.Sandbox.InProcessGuestSandboxFactory` loads. Each guest instance is loaded into its own `AssemblyLoadContext` because the guest keeps state in static fields.
+
+This mode is for debugging only: there are no fuel or memory limits, it always runs the current source whatever `LoadLogic` digest was recorded, and NativeAOT-LLVM-only problems won't show up. Server validation (`V`) still replays on the sandboxed artifact, and a test checks that both paths produce identical transcripts.
+
 ### Run the tests (Rust runtime executes the C# component)
 
 ```powershell

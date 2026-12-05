@@ -1,0 +1,21 @@
+<Project>
+  <!--
+    Debug-only build of the termfarm2 C# game logic for the regular .NET runtime, so breakpoints in
+    gamelogic/logic are hit. Compiles the same sources (linked, not copied); see
+    runtimes/dotnet/guest/WasmGameQueue.Guest/InProcess/WasmGameQueue.Guest.InProcess.targets.
+  -->
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>TermFarm2.Logic.InProcess</RootNamespace>
+    <Description>In-process (non-sandboxed) debug build of the TermFarm2 C# game logic.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\..\gamelogic\logic\*.cs" LinkBase="GuestLogic" />
+  </ItemGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+  <Import Project="..\..\..\..\..\runtimes\dotnet\guest\WasmGameQueue.Guest\InProcess\WasmGameQueue.Guest.InProcess.targets" />
+</Project>

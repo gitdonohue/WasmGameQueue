@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "TermFarm2.Cli": {
+      "commandName": "Project"
+    },
+    "TermFarm2.Cli (in-process guest, debuggable)": {
+      "commandName": "Project",
+      "commandLineArgs": "--in-process-guest"
+    }
+  }
+}

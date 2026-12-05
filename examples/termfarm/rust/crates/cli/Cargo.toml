@@ -1,0 +1,14 @@
+[package]
+name = "termfarm-cli"
+version = "0.1.0"
+edition = "2024"
+description = "TermFarm terminal UI: Rust CLI front-end over the Rust-authored game logic WebAssembly component"
+
+[[bin]]
+name = "termfarm"
+path = "src/main.rs"
+
+[dependencies]
+termfarm-client = { path = "../client" }
+ratatui = "0.30"
+dirs = "7"

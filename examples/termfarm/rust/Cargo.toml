@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/client",
+    "crates/cli",
+]
+
+# Dependencies (wasmtime/Cranelift) are compiled with optimizations even in dev/test builds so that
+# compiling the game logic component stays fast.
+[profile.dev.package."*"]
+opt-level = 2
