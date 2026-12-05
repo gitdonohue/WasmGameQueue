@@ -6,6 +6,7 @@
   </Configurations>
   <Folder Name="/runtimes/">
     <Project Path="../../../runtimes/dotnet/src/WasmGameQueue.Protocol/WasmGameQueue.Protocol.csproj" />
+    <Project Path="../../../runtimes/dotnet/src/WasmGameQueue.Protocol.Generators/WasmGameQueue.Protocol.Generators.csproj" />
     <Project Path="../../../runtimes/dotnet/src/WasmGameQueue.Runtime/WasmGameQueue.Runtime.csproj" />
   </Folder>
   <Folder Name="/src/">

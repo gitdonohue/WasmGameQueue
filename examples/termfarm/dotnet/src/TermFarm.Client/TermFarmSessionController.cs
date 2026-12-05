@@ -365,7 +365,7 @@ public sealed class TermFarmSessionController : IDisposable
 
         if (response.Status == OutcomeStatus.Applied && response.Payload is DomainAppliedPayload applied)
         {
-            CurrentFarm = FarmViewDecoder.Decode(applied.Response);
+            CurrentFarm = FarmView.FromStructuredValue(applied.Response);
         }
 
         if (envelope.Command is LoadStaticDataCommand ld &&
@@ -411,7 +411,7 @@ public sealed class TermFarmSessionController : IDisposable
         {
             foreach (DomainEvent ev in step.Events)
             {
-                string? msg = FarmViewDecoder.GetStr(ev.Payload, 0, "message");
+                string? msg = ev.Payload.GetStr(0, "message");
                 if (!string.IsNullOrEmpty(msg))
                 {
                     messages.Add(msg);

@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/WasmGameQueue.Protocol/WasmGameQueue.Protocol.csproj" />
+    <Project Path="src/WasmGameQueue.Protocol.Generators/WasmGameQueue.Protocol.Generators.csproj" />
     <Project Path="src/WasmGameQueue.Runtime/WasmGameQueue.Runtime.csproj" />
   </Folder>
   <Folder Name="/tests/">

@@ -212,7 +212,7 @@ public sealed class StructuredValueValidationException(string message) : Excepti
 /// A structured value tree laid out as a contiguous forward-indexed node arena (root at <c>Nodes[0]</c>),
 /// matching WIT <c>record structured-value { nodes: list&lt;value-node&gt; }</c>.
 /// </summary>
-public sealed class StructuredValue : IEquatable<StructuredValue>
+public sealed partial class StructuredValue : IEquatable<StructuredValue>
 {
     private readonly ValueNode[] _nodes;
 
