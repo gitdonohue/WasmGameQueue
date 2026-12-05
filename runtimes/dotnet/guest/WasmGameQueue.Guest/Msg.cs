@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 
-namespace TermFarm2.Logic;
+namespace WasmGameQueue.Guest;
 
 /// <summary>
 /// Interpolated-string handler that formats integers with a hand-written decimal loop.

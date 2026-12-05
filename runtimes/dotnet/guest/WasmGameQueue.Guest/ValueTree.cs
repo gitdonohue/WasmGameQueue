@@ -1,7 +1,7 @@
 using System.Text;
 using Types = GameComponentWorld.wit.Imports.wasmGameQueue.core.v0_1_0.ITypesImports;
 
-namespace TermFarm2.Logic;
+namespace WasmGameQueue.Guest;
 
 /// <summary>Canonical pre-order StructuredValue tree builder (sorts map keys by UTF-8 bytes).</summary>
 internal abstract class VTree

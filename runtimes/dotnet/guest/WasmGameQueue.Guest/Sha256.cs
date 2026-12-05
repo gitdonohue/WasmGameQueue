@@ -1,4 +1,4 @@
-namespace TermFarm2.Logic;
+namespace WasmGameQueue.Guest;
 
 /// <summary>
 /// Self-contained SHA-256 so the guest never depends on platform crypto providers

@@ -1,4 +1,4 @@
-namespace TermFarm2.Logic;
+namespace WasmGameQueue.Guest;
 
 internal static class Numeric
 {

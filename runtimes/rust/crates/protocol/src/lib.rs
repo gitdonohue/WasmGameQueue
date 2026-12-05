@@ -1,3 +1,4 @@
+mod decode_macros;
 pub mod envelopes;
 pub mod guest_contracts;
 pub mod hasher;

@@ -1,4 +1,4 @@
-use wasm_game_queue_runtime::protocol::StructuredValue;
+use wasm_game_queue_runtime::protocol::{StructuredValue, decode_struct};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlotView {
@@ -151,66 +151,62 @@ impl FarmView {
 
         let seeds = seq("seeds")
             .into_iter()
-            .map(|n| SeedStackView {
-                id: string(n, "id"),
-                icon: string(n, "icon"),
-                amount: value.get_u32(n, "amount"),
-            })
+            .map(|n| decode_struct!(value, n, SeedStackView { id: str, icon: str, amount: u32 }))
             .collect();
 
         let crops = seq("crops")
             .into_iter()
-            .map(|n| CropStackView {
-                id: string(n, "id"),
-                icon: string(n, "icon"),
-                amount: value.get_u32(n, "amount"),
-                unit_sell_price: value.get_u32(n, "unit_sell_price"),
-                total_sell_value: value.get_u32(n, "total_sell_value"),
+            .map(|n| {
+                decode_struct!(value, n, CropStackView {
+                    id: str,
+                    icon: str,
+                    amount: u32,
+                    unit_sell_price: u32,
+                    total_sell_value: u32,
+                })
             })
             .collect();
 
         let market_listings = seq("market_listings")
             .into_iter()
-            .map(|n| MarketListingView {
-                id: string(n, "id"),
-                icon: string(n, "icon"),
-                base_buy_price: value.get_u32(n, "base_buy_price"),
-                base_sell_price: value.get_u32(n, "base_sell_price"),
-                buy_price: value.get_u32(n, "buy_price"),
-                sell_price: value.get_u32(n, "sell_price"),
-                grow_time: value.get_u64(n, "grow_time"),
-                modifier: value.get_f64(n, "modifier"),
-                profit_per_seed: value.get_s32(n, "profit_per_seed"),
-                trend_percent: value.get_s32(n, "trend_percent"),
-                is_modified: value.get_bool(n, "is_modified"),
+            .map(|n| {
+                decode_struct!(value, n, MarketListingView {
+                    id: str,
+                    icon: str,
+                    base_buy_price: u32,
+                    base_sell_price: u32,
+                    buy_price: u32,
+                    sell_price: u32,
+                    grow_time: u64,
+                    modifier: f64,
+                    profit_per_seed: s32,
+                    trend_percent: s32,
+                    is_modified: bool,
+                })
             })
             .collect();
 
-        Self {
-            tick: value.get_u64(0, "tick"),
-            coins: value.get_u32(0, "coins"),
-            total_plots: value.get_u32(0, "total_plots"),
-            ready_to_harvest: value.get_u32(0, "ready_to_harvest"),
-            growing_crops: value.get_u32(0, "growing_crops"),
-            total_seeds: value.get_u32(0, "total_seeds"),
-            total_crops: value.get_u32(0, "total_crops"),
-            total_barn_value: value.get_u32(0, "total_barn_value"),
-            next_plot_price: value.get_u32(0, "next_plot_price"),
-            plot_price_growth: value.get_f64(0, "plot_price_growth"),
-            can_buy_plot: value.get_bool(0, "can_buy_plot"),
-            manual_rotate_cost: value.get_u32(0, "manual_rotate_cost"),
-            can_rotate_market: value.get_bool(0, "can_rotate_market"),
-            crop_catalog_size: value.get_u32(0, "crop_catalog_size"),
-            market_trend: value.get_f64(0, "market_trend"),
-            market_trend_percent: value.get_s32(0, "market_trend_percent"),
-            market_rotation_ticks: value.get_u64(0, "market_rotation_ticks"),
-            next_market_rotation_tick: value.get_u64(0, "next_market_rotation_tick"),
-            action_message: string(0, "action_message"),
-            plots,
-            seeds,
-            crops,
-            market_listings,
-        }
+        decode_struct!(value, 0, Self {
+            tick: u64,
+            coins: u32,
+            total_plots: u32,
+            ready_to_harvest: u32,
+            growing_crops: u32,
+            total_seeds: u32,
+            total_crops: u32,
+            total_barn_value: u32,
+            next_plot_price: u32,
+            plot_price_growth: f64,
+            can_buy_plot: bool,
+            manual_rotate_cost: u32,
+            can_rotate_market: bool,
+            crop_catalog_size: u32,
+            market_trend: f64,
+            market_trend_percent: s32,
+            market_rotation_ticks: u64,
+            next_market_rotation_tick: u64,
+            action_message: str,
+        }; plots, seeds, crops, market_listings)
     }
 }
 
