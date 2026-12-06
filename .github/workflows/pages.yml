@@ -8,9 +8,11 @@ on:
     branches: [master]
     paths:
       - "examples/termfarm/**"
+      - "examples/boswars/**"
       - "runtimes/rust/**"
       - "runtimes/web/**"
       - "wit/**"
+      - "tools/wit-model-gen/**"
       - ".github/pages/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
@@ -39,6 +41,7 @@ jobs:
         with:
           workspaces: |
             examples/termfarm/frontend/web
+            examples/boswars/frontend/web
             runtimes/web
 
       - name: Install wasm-bindgen-cli (version from Cargo.lock)
@@ -56,6 +59,7 @@ jobs:
         shell: pwsh
         run: |
           ./examples/termfarm/frontend/web/build.ps1 -OutDir "$PWD/site/termfarm"
+          ./examples/boswars/frontend/web/build.ps1 -OutDir "$PWD/site/boswars"
           Copy-Item .github/pages/* site -Recurse
 
       - uses: actions/setup-node@v4
@@ -66,9 +70,13 @@ jobs:
         working-directory: examples/termfarm/frontend/web
         run: node tests/model.mjs
 
-      - name: Smoke test
+      - name: Smoke test TermFarm
         working-directory: examples/termfarm/frontend/web
         run: node tests/smoke.mjs "$GITHUB_WORKSPACE/site/termfarm"
+
+      - name: Smoke test BosWars
+        working-directory: examples/boswars/frontend/web
+        run: node tests/smoke.mjs "$GITHUB_WORKSPACE/site/boswars"
 
       - uses: actions/upload-pages-artifact@v3
         with:

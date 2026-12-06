@@ -1,0 +1,956 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// BosWars Web, a WasmGameQueue example. It is inspired by Bos Wars but contains no Bos Wars
+// assets or source code; see NOTICE.md for attribution and licensing details.
+
+//! Isometric canvas renderer. The whole battlefield is drawn from typed game-view data with
+//! procedural geometry; there are no image assets to download.
+
+use std::collections::BTreeSet;
+
+use boswars_model::{BuildingDef, GameView, UnitView};
+use wasm_bindgen::JsCast;
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
+
+pub const TILE_W: f64 = 64.0;
+pub const TILE_H: f64 = 32.0;
+
+const PLAYER: u32 = 0;
+const ENEMY: u32 = 1;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Camera {
+    pub x: f64,
+    pub y: f64,
+    pub zoom: f64,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            zoom: 1.1,
+        }
+    }
+}
+
+pub struct TerrainCache {
+    pub canvas: HtmlCanvasElement,
+    pub min_x: f64,
+    pub min_y: f64,
+    pub map_width: u32,
+    pub map_height: u32,
+    pub epoch: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DragBox {
+    pub start: (f64, f64),
+    pub current: (f64, f64),
+}
+
+pub struct RenderInput<'a> {
+    pub view: &'a GameView,
+    pub previous: Option<&'a GameView>,
+    pub alpha: f64,
+    pub selection: &'a BTreeSet<u32>,
+    pub camera: Camera,
+    pub hover_tile: Option<(u32, u32)>,
+    pub build_kind: Option<&'a str>,
+    pub drag: Option<DragBox>,
+    pub canvas_width: f64,
+    pub canvas_height: f64,
+}
+
+pub fn tile_point(x: f64, y: f64) -> (f64, f64) {
+    ((x - y) * TILE_W / 2.0, (x + y) * TILE_H / 2.0)
+}
+
+pub fn tile_center(x: u32, y: u32) -> (f64, f64) {
+    tile_point(x as f64 + 0.5, y as f64 + 0.5)
+}
+
+pub fn screen_from_world(camera: Camera, canvas_w: f64, canvas_h: f64, world: (f64, f64)) -> (f64, f64) {
+    (
+        canvas_w / 2.0 + (world.0 - camera.x) * camera.zoom,
+        canvas_h / 2.0 + (world.1 - camera.y) * camera.zoom,
+    )
+}
+
+pub fn world_from_screen(camera: Camera, canvas_w: f64, canvas_h: f64, screen: (f64, f64)) -> (f64, f64) {
+    (
+        camera.x + (screen.0 - canvas_w / 2.0) / camera.zoom,
+        camera.y + (screen.1 - canvas_h / 2.0) / camera.zoom,
+    )
+}
+
+/// Fractional tile coordinates under a canvas point.
+pub fn tile_from_screen(camera: Camera, canvas_w: f64, canvas_h: f64, screen: (f64, f64)) -> (f64, f64) {
+    let (wx, wy) = world_from_screen(camera, canvas_w, canvas_h, screen);
+    let u = wx / (TILE_W / 2.0);
+    let v = wy / (TILE_H / 2.0);
+    ((u + v) / 2.0, (v - u) / 2.0)
+}
+
+pub fn center_camera_on_tile(camera: &mut Camera, x: f64, y: f64) {
+    let (wx, wy) = tile_point(x, y);
+    camera.x = wx;
+    camera.y = wy;
+}
+
+pub fn ensure_terrain_cache(
+    epoch: u64,
+    view: &GameView,
+    existing: &mut Option<TerrainCache>,
+    document: &web_sys::Document,
+) -> bool {
+    let needs = existing.as_ref().is_none_or(|c| {
+        c.epoch != epoch || c.map_width != view.map_width || c.map_height != view.map_height
+    });
+    if !needs {
+        return false;
+    }
+    let w = view.map_width;
+    let h = view.map_height;
+    let min_x = -(h as f64) * TILE_W / 2.0 - 2.0;
+    let min_y = -2.0;
+    let width = ((w + h) as f64 * TILE_W / 2.0 + 4.0).ceil().max(1.0);
+    let height = ((w + h) as f64 * TILE_H / 2.0 + 4.0).ceil().max(1.0);
+    let canvas = document
+        .create_element("canvas")
+        .ok()
+        .and_then(|e| e.dyn_into::<HtmlCanvasElement>().ok());
+    let Some(canvas) = canvas else {
+        return false;
+    };
+    canvas.set_width(width as u32);
+    canvas.set_height(height as u32);
+    let ctx = canvas
+        .get_context("2d")
+        .ok()
+        .flatten()
+        .and_then(|c| c.dyn_into::<CanvasRenderingContext2d>().ok());
+    let Some(ctx) = ctx else {
+        return false;
+    };
+    ctx.set_transform(1.0, 0.0, 0.0, 1.0, -min_x, -min_y).ok();
+    for y in 0..h {
+        for x in 0..w {
+            let tile = view.tiles.get((y * w + x) as usize);
+            let terrain = tile.map(|t| t.terrain).unwrap_or(0);
+            draw_terrain_tile(&ctx, x, y, terrain, view);
+        }
+    }
+    *existing = Some(TerrainCache {
+        canvas,
+        min_x,
+        min_y,
+        map_width: w,
+        map_height: h,
+        epoch,
+    });
+    true
+}
+
+fn draw_terrain_tile(ctx: &CanvasRenderingContext2d, x: u32, y: u32, terrain: u32, _view: &GameView) {
+    let (cx, cy) = tile_center(x, y);
+    let variant = ((x as i32 * 7 + y as i32 * 13).rem_euclid(6)) as u32;
+    let color = match terrain {
+        1 => match variant {
+            0 => "#7d6847",
+            1 => "#836e4b",
+            _ => "#786344",
+        },
+        2 => "#3b5c31",
+        3 => match variant {
+            0 => "#2d5870",
+            1 => "#32617a",
+            _ => "#285269",
+        },
+        4 => "#5e6158",
+        _ => match variant {
+            0 => "#4b6638",
+            1 => "#506c3a",
+            2 => "#476234",
+            _ => "#4d6939",
+        },
+    };
+    diamond(ctx, cx, cy, color);
+
+    // Subtle top-left light for the isometric feel.
+    ctx.set_fill_style_str("rgba(255,255,255,0.025)");
+    ctx.begin_path();
+    ctx.move_to(cx, cy - TILE_H / 2.0);
+    ctx.line_to(cx + TILE_W / 2.0, cy);
+    ctx.line_to(cx, cy);
+    ctx.close_path();
+    ctx.fill();
+
+    match terrain {
+        2 => {
+            // Forest canopy.
+            for (dx, dy, r) in [(-10.0, 4.0, 11.0), (8.0, 0.0, 12.0), (0.0, -9.0, 10.0), (13.0, 10.0, 8.0)] {
+                ctx.set_fill_style_str("#244223");
+                ctx.begin_path();
+                let _ = ctx.arc(cx + dx, cy + dy, r, 0.0, std::f64::consts::TAU);
+                ctx.fill();
+                ctx.set_fill_style_str("#3d6b34");
+                ctx.begin_path();
+                let _ = ctx.arc(cx + dx - 2.0, cy + dy - 3.0, r * 0.65, 0.0, std::f64::consts::TAU);
+                ctx.fill();
+            }
+        }
+        3 => {
+            ctx.set_stroke_style_str("rgba(170, 214, 224, 0.24)");
+            ctx.set_line_width(1.4);
+            for i in 0..3 {
+                ctx.begin_path();
+                ctx.move_to(cx - 16.0 + i as f64 * 12.0, cy + 2.0);
+                ctx.quadratic_curve_to(cx - 8.0 + i as f64 * 12.0, cy - 5.0, cx + 2.0 + i as f64 * 12.0, cy + 1.0);
+                ctx.stroke();
+            }
+        }
+        4 => {
+            ctx.set_fill_style_str("#777a6d");
+            let points = [(cx - 14.0, cy + 2.0), (cx - 4.0, cy - 8.0), (cx + 9.0, cy - 5.0), (cx + 15.0, cy + 4.0), (cx + 2.0, cy + 9.0)];
+            ctx.begin_path();
+            ctx.move_to(points[0].0, points[0].1);
+            for p in points.iter().skip(1) {
+                ctx.line_to(p.0, p.1);
+            }
+            ctx.close_path();
+            ctx.fill();
+            ctx.set_fill_style_str("#8b8e80");
+            ctx.begin_path();
+            ctx.move_to(points[1].0, points[1].1);
+            ctx.line_to(points[2].0, points[2].1);
+            ctx.line_to(cx, cy);
+            ctx.close_path();
+            ctx.fill();
+        }
+        _ => {
+            if variant == 0 {
+                ctx.set_fill_style_str("rgba(30, 40, 22, 0.35)");
+                for i in 0..6 {
+                    let (sx, sy) = ((i * 11 + x as i32 * 3) as f64 % 32.0 - 16.0, (i * 7 + y as i32 * 5) as f64 % 18.0 - 9.0);
+                    ctx.fill_rect(cx + sx, cy + sy, 3.0, 1.5);
+                }
+            }
+        }
+    }
+    // Grid seam.
+    ctx.set_stroke_style_str("rgba(12, 16, 9, 0.22)");
+    ctx.set_line_width(0.7);
+    diamond_path(ctx, cx, cy);
+    ctx.stroke();
+}
+
+fn diamond(ctx: &CanvasRenderingContext2d, cx: f64, cy: f64, color: &str) {
+    ctx.set_fill_style_str(color);
+    diamond_path(ctx, cx, cy);
+    ctx.fill();
+}
+
+fn diamond_path(ctx: &CanvasRenderingContext2d, cx: f64, cy: f64) {
+    ctx.begin_path();
+    ctx.move_to(cx, cy - TILE_H / 2.0);
+    ctx.line_to(cx + TILE_W / 2.0, cy);
+    ctx.line_to(cx, cy + TILE_H / 2.0);
+    ctx.line_to(cx - TILE_W / 2.0, cy);
+    ctx.close_path();
+}
+
+fn tile_polygon(ctx: &CanvasRenderingContext2d, x: u32, y: u32) {
+    let (cx, cy) = tile_center(x, y);
+    diamond_path(ctx, cx, cy);
+}
+
+pub fn render(
+    ctx: &CanvasRenderingContext2d,
+    input: &RenderInput,
+    terrain: Option<&TerrainCache>,
+) {
+    let view = input.view;
+    let dpr = (web_sys::window().map(|w| w.device_pixel_ratio()).unwrap_or(1.0)).max(1.0);
+    ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0).ok();
+    ctx.set_fill_style_str("#0b0e08");
+    ctx.fill_rect(0.0, 0.0, input.canvas_width, input.canvas_height);
+    ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0).ok();
+    ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0).ok();
+    ctx.save();
+    ctx.translate(input.canvas_width / 2.0, input.canvas_height / 2.0).ok();
+    ctx.scale(input.camera.zoom, input.camera.zoom).ok();
+    ctx.translate(-input.camera.x, -input.camera.y).ok();
+
+    if let Some(cache) = terrain {
+        ctx.draw_image_with_html_canvas_element(&cache.canvas, cache.min_x, cache.min_y).ok();
+    }
+
+    draw_fog(ctx, view, input.camera, input.canvas_width, input.canvas_height);
+    draw_resources(ctx, view);
+    draw_entities(ctx, input);
+    draw_effects(ctx, view);
+    draw_build_ghost(ctx, input, view);
+    draw_selection(ctx, input, view);
+    draw_hover(ctx, input);
+
+    ctx.restore();
+    ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0).ok();
+    if let Some(drag) = input.drag {
+        let x = drag.start.0.min(drag.current.0);
+        let y = drag.start.1.min(drag.current.1);
+        let w = (drag.current.0 - drag.start.0).abs();
+        let h = (drag.current.1 - drag.start.1).abs();
+        ctx.set_fill_style_str("rgba(232, 191, 76, 0.08)");
+        ctx.fill_rect(x, y, w, h);
+        ctx.set_stroke_style_str("rgba(232, 191, 76, 0.85)");
+        ctx.set_line_width(1.0);
+        ctx.stroke_rect(x, y, w, h);
+    }
+}
+
+fn visible_tile_range(camera: Camera, canvas_w: f64, canvas_h: f64, view: &GameView) -> (u32, u32, u32, u32) {
+    let top_left = tile_from_screen(camera, canvas_w, canvas_h, (0.0, 0.0));
+    let bottom_right = tile_from_screen(camera, canvas_w, canvas_h, (canvas_w, canvas_h));
+    let min_x = top_left.0.min(bottom_right.0).floor().max(0.0) as u32;
+    let max_x = top_left.0.max(bottom_right.0).ceil().min(view.map_width as f64) as u32;
+    let min_y = top_left.1.min(bottom_right.1).floor().max(0.0) as u32;
+    let max_y = top_left.1.max(bottom_right.1).ceil().min(view.map_height as f64) as u32;
+    (min_x, max_x.saturating_add(2), min_y, max_y.saturating_add(2))
+}
+
+fn draw_fog(ctx: &CanvasRenderingContext2d, view: &GameView, camera: Camera, cw: f64, ch: f64) {
+    let (min_x, max_x, min_y, max_y) = visible_tile_range(camera, cw, ch, view);
+    for y in min_y..max_y.min(view.map_height) {
+        for x in min_x..max_x.min(view.map_width) {
+            let Some(tile) = view.tiles.get((y * view.map_width + x) as usize) else { continue };
+            if !tile.explored {
+                tile_polygon(ctx, x, y);
+                ctx.set_fill_style_str("rgba(5, 7, 4, 0.94)");
+                ctx.fill();
+            } else if !tile.visible {
+                tile_polygon(ctx, x, y);
+                ctx.set_fill_style_str("rgba(5, 7, 4, 0.46)");
+                ctx.fill();
+            }
+        }
+    }
+}
+
+fn draw_resources(ctx: &CanvasRenderingContext2d, view: &GameView) {
+    for r in &view.resources {
+        let (cx, cy) = tile_center(r.x, r.y);
+        if r.kind == "gold" {
+            ctx.set_fill_style_str("rgba(0,0,0,0.35)");
+            ctx.begin_path();
+            let _ = ctx.ellipse(cx, cy + 5.0, 17.0, 8.0, 0.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+            let ratio = (r.amount as f64 / r.max_amount.max(1) as f64).clamp(0.25, 1.0);
+            for (dx, dy, s) in [(-7.0, 1.0, 6.0), (2.0, -4.0, 7.0), (9.0, 3.0, 5.0), (-1.0, 5.0, 5.0)] {
+                ctx.set_fill_style_str("#6d5523");
+                mountain(ctx, cx + dx, cy + dy, s * ratio);
+                ctx.set_fill_style_str("#e8bf4c");
+                mountain(ctx, cx + dx - 1.0, cy + dy - 1.0, s * 0.58 * ratio);
+            }
+        } else {
+            ctx.set_fill_style_str("#15201c");
+            ctx.begin_path();
+            let _ = ctx.ellipse(cx, cy + 3.0, 19.0, 9.0, 0.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+            ctx.set_fill_style_str("#2f5b4b");
+            ctx.begin_path();
+            let _ = ctx.ellipse(cx - 2.0, cy + 1.0, 13.0, 6.0, 0.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+            if r.has_derrick {
+                ctx.set_fill_style_str("#7a7d68");
+                ctx.fill_rect(cx - 2.0, cy - 17.0, 4.0, 16.0);
+            } else {
+                ctx.set_fill_style_str("#73b7a1");
+                for i in 0..3 {
+                    ctx.begin_path();
+                    let _ = ctx.arc(cx - 6.0 + i as f64 * 6.0, cy - 2.0 - (i % 2) as f64 * 3.0, 2.0, 0.0, std::f64::consts::TAU);
+                    ctx.fill();
+                }
+            }
+        }
+    }
+}
+
+fn mountain(ctx: &CanvasRenderingContext2d, x: f64, y: f64, s: f64) {
+    ctx.begin_path();
+    ctx.move_to(x - s, y + s * 0.7);
+    ctx.line_to(x, y - s);
+    ctx.line_to(x + s, y + s * 0.7);
+    ctx.close_path();
+    ctx.fill();
+}
+
+fn draw_entities(ctx: &CanvasRenderingContext2d, input: &RenderInput) {
+    let view = input.view;
+    let alpha = input.alpha.clamp(0.0, 1.0);
+    let prev = input.previous;
+
+    let mut units: Vec<(f64, &UnitView, (f64, f64))> = Vec::new();
+    for u in &view.units {
+        let pos = if alpha < 1.0 {
+            if let Some(prev) = prev {
+                if let Some(p) = prev.units.iter().find(|p| p.id == u.id) {
+                    (p.x + (u.x - p.x) * alpha, p.y + (u.y - p.y) * alpha)
+                } else {
+                    (u.x, u.y)
+                }
+            } else {
+                (u.x, u.y)
+            }
+        } else {
+            (u.x, u.y)
+        };
+        units.push((u.x + u.y, u, pos));
+    }
+    units.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+
+    let mut buildings: Vec<(f64, &boswars_model::BuildingView)> = view
+        .buildings
+        .iter()
+        .map(|b| (b.x as f64 + b.y as f64 + b.width as f64 + b.height as f64, b))
+        .collect();
+    buildings.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+
+    let mut draw_order: Vec<DrawItem> = Vec::new();
+    for (depth, b) in buildings {
+        draw_order.push(DrawItem::Building(depth, b));
+    }
+    for (depth, u, pos) in units {
+        draw_order.push(DrawItem::Unit(depth + 0.1, u, pos));
+    }
+    draw_order.sort_by(|a, b| {
+        a.depth().total_cmp(&b.depth()).then_with(|| a.id().cmp(&b.id()))
+    });
+
+    for item in draw_order {
+        match item {
+            DrawItem::Building(_, b) => draw_building(ctx, input, b),
+            DrawItem::Unit(_, u, pos) => draw_unit(ctx, input, u, pos),
+        }
+    }
+}
+
+enum DrawItem<'a> {
+    Building(f64, &'a boswars_model::BuildingView),
+    Unit(f64, &'a UnitView, (f64, f64)),
+}
+
+impl DrawItem<'_> {
+    fn depth(&self) -> f64 {
+        match self {
+            Self::Building(d, _) | Self::Unit(d, _, _) => *d,
+        }
+    }
+    fn id(&self) -> u32 {
+        match self {
+            Self::Building(_, b) => b.id,
+            Self::Unit(_, u, _) => u.id,
+        }
+    }
+}
+
+fn team(owner: u32) -> (&'static str, &'static str, &'static str) {
+    if owner == PLAYER {
+        ("#82b9df", "#4f86ad", "#29485f")
+    } else if owner == ENEMY {
+        ("#e89080", "#b55a4c", "#5b2a24")
+    } else {
+        ("#c7c4a8", "#8d8a70", "#4e4b39")
+    }
+}
+
+fn shadow(ctx: &CanvasRenderingContext2d, cx: f64, cy: f64, rx: f64, ry: f64) {
+    ctx.set_fill_style_str("rgba(0,0,0,0.34)");
+    ctx.begin_path();
+    let _ = ctx.ellipse(cx, cy + 6.0, rx, ry, 0.0, 0.0, std::f64::consts::TAU);
+    ctx.fill();
+}
+
+fn draw_unit(ctx: &CanvasRenderingContext2d, input: &RenderInput, u: &UnitView, pos: (f64, f64)) {
+    let (wx, wy) = tile_point(pos.0, pos.1);
+    let (_, _, dark) = team(u.owner);
+    let selected = input.selection.contains(&u.id);
+    shadow(ctx, wx, wy, 15.0, 6.0);
+    let bob = ((u.x * 10.0 + u.y * 10.0) as i64 % 3) as f64;
+    let base_y = wy - bob;
+    match u.kind.as_str() {
+        "worker" => {
+            ctx.set_fill_style_str(dark);
+            ctx.fill_rect(wx - 11.0, base_y - 10.0, 22.0, 12.0);
+            ctx.set_fill_style_str(if u.owner == PLAYER { "#e0b34b" } else { "#b85e4a" });
+            ctx.fill_rect(wx - 7.0, base_y - 17.0, 11.0, 8.0);
+            ctx.set_fill_style_str("#20261c");
+            ctx.begin_path();
+            let _ = ctx.arc(wx - 7.0, base_y + 3.0, 3.0, 0.0, std::f64::consts::TAU);
+            let _ = ctx.arc(wx + 7.0, base_y + 3.0, 3.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+            ctx.set_stroke_style_str("#9a8b63");
+            ctx.set_line_width(2.0);
+            ctx.begin_path();
+            ctx.move_to(wx + 8.0, base_y - 14.0);
+            ctx.line_to(wx + 14.0, base_y - 24.0);
+            ctx.stroke();
+            if u.carrying > 0 {
+                ctx.set_fill_style_str("#e8bf4c");
+                ctx.begin_path();
+                let _ = ctx.arc(wx + 12.0, base_y - 8.0, 3.0, 0.0, std::f64::consts::TAU);
+                ctx.fill();
+            }
+        }
+        "soldier" => {
+            ctx.set_fill_style_str(dark);
+            ctx.fill_rect(wx - 5.0, base_y - 9.0, 10.0, 12.0);
+            ctx.set_fill_style_str(team(u.owner).0);
+            ctx.begin_path();
+            let _ = ctx.arc(wx, base_y - 15.0, 6.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+            ctx.set_stroke_style_str("#1a1e15");
+            ctx.set_line_width(2.0);
+            ctx.begin_path();
+            ctx.move_to(wx + 4.0, base_y - 12.0);
+            ctx.line_to(wx + 15.0, base_y - 19.0);
+            ctx.stroke();
+            ctx.set_fill_style_str("#c8b98b");
+            ctx.fill_rect(wx - 6.0, base_y - 21.0, 12.0, 3.0);
+        }
+        "tank" | "mammoth" => {
+            let scale = if u.kind == "mammoth" { 1.35 } else { 1.0 };
+            ctx.save();
+            ctx.translate(wx, base_y).ok();
+            ctx.scale(scale, scale).ok();
+            ctx.set_fill_style_str("#252b20");
+            ctx.fill_rect(-16.0, -7.0, 32.0, 13.0);
+            ctx.set_fill_style_str(team(u.owner).1);
+            ctx.fill_rect(-13.0, -10.0, 26.0, 10.0);
+            ctx.set_fill_style_str(team(u.owner).0);
+            ctx.begin_path();
+            let _ = ctx.arc(0.0, -9.0, 8.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+            ctx.set_stroke_style_str("#181c14");
+            ctx.set_line_width(3.0);
+            ctx.begin_path();
+            ctx.move_to(3.0, -11.0);
+            ctx.line_to(20.0, -16.0);
+            ctx.stroke();
+            if u.kind == "mammoth" {
+                ctx.begin_path();
+                ctx.move_to(-2.0, -11.0);
+                ctx.line_to(-18.0, -16.0);
+                ctx.stroke();
+            }
+            ctx.set_fill_style_str("#171b13");
+            for i in 0..4 {
+                ctx.fill_rect(-16.0 + i as f64 * 9.0, 2.0, 7.0, 3.0);
+            }
+            ctx.restore();
+        }
+        _ => {
+            ctx.set_fill_style_str(team(u.owner).1);
+            ctx.begin_path();
+            let _ = ctx.arc(wx, base_y - 5.0, 9.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+        }
+    }
+    if selected {
+        ctx.set_stroke_style_str("#f4d879");
+        ctx.set_line_width(1.6);
+        ctx.begin_path();
+        let _ = ctx.ellipse(wx, wy + 2.0, 20.0, 10.0, 0.0, 0.0, std::f64::consts::TAU);
+        ctx.stroke();
+    }
+    if u.hp < u.max_hp || selected {
+        health_bar(ctx, wx - 16.0, base_y - 28.0, 32.0, u.hp, u.max_hp, u.owner == ENEMY);
+    }
+    let _ = input;
+}
+
+fn draw_building(ctx: &CanvasRenderingContext2d, input: &RenderInput, b: &boswars_model::BuildingView) {
+    let (cx, cy) = tile_point(b.x as f64 + b.width as f64 / 2.0, b.y as f64 + b.height as f64 / 2.0);
+    let selected = input.selection.contains(&b.id);
+    let (light, mid, dark) = team(b.owner);
+    let def = input
+        .view
+        .building_types
+        .iter()
+        .find(|d| d.id == b.kind);
+    shadow(ctx, cx, cy + b.width as f64 * 3.0, b.width as f64 * 15.0, 8.0 + b.height as f64 * 2.0);
+    let h = match b.kind.as_str() {
+        "hq" => 38.0,
+        "factory" => 34.0,
+        "barracks" => 26.0,
+        "depot" => 22.0,
+        "derrick" => 40.0,
+        _ => 16.0,
+    };
+    if !b.complete {
+        ctx.set_stroke_style_str("rgba(232, 191, 76, 0.8)");
+        ctx.set_line_width(1.5);
+        ctx.set_fill_style_str("rgba(232, 191, 76, 0.08)");
+        for ty in b.y..b.y + b.height {
+            for tx in b.x..b.x + b.width {
+                tile_polygon(ctx, tx, ty);
+                ctx.fill();
+                ctx.stroke();
+            }
+        }
+        ctx.set_fill_style_str("#31382a");
+        ctx.fill_rect(cx - 16.0, cy + 2.0, 32.0, 12.0);
+        health_bar(ctx, cx - 18.0, cy - 8.0, 36.0, b.hp, b.max_hp, b.owner == ENEMY);
+        ctx.set_fill_style_str("#e8bf4c");
+        ctx.fill_rect(cx - 16.0, cy + 6.0, 32.0 * b.construction_progress as f64 / 100.0, 2.0);
+        return;
+    }
+    match b.kind.as_str() {
+        "hq" => {
+            iso_box(ctx, cx, cy, 30.0, 20.0, h, mid, dark, light);
+            ctx.set_fill_style_str("#2c3325");
+            ctx.fill_rect(cx - 9.0, cy - h - 2.0, 18.0, 12.0);
+            ctx.set_fill_style_str(light);
+            ctx.fill_rect(cx - 2.0, cy - h - 38.0, 3.0, 30.0);
+            ctx.begin_path();
+            ctx.move_to(cx + 1.0, cy - h - 38.0);
+            ctx.line_to(cx + 19.0, cy - h - 33.0);
+            ctx.line_to(cx + 1.0, cy - h - 28.0);
+            ctx.close_path();
+            ctx.fill();
+        }
+        "barracks" => {
+            iso_box(ctx, cx, cy, 26.0, 16.0, h, mid, dark, light);
+            ctx.set_fill_style_str("#3e4933");
+            ctx.begin_path();
+            ctx.move_to(cx - 22.0, cy - h + 2.0);
+            ctx.line_to(cx, cy - h - 16.0);
+            ctx.line_to(cx + 22.0, cy - h + 2.0);
+            ctx.line_to(cx, cy - h + 14.0);
+            ctx.close_path();
+            ctx.fill();
+        }
+        "factory" => {
+            iso_box(ctx, cx, cy, 30.0, 18.0, h, mid, dark, light);
+            ctx.set_fill_style_str("#4b4a39");
+            ctx.fill_rect(cx + 9.0, cy - h - 24.0, 7.0, 24.0);
+            ctx.set_fill_style_str("#7d7760");
+            ctx.fill_rect(cx + 8.0, cy - h - 27.0, 9.0, 4.0);
+            ctx.set_fill_style_str("#31362a");
+            ctx.fill_rect(cx - 18.0, cy - 4.0, 16.0, 9.0);
+        }
+        "depot" => {
+            iso_box(ctx, cx, cy, 25.0, 15.0, h, mid, dark, light);
+            ctx.set_fill_style_str("#8a774c");
+            ctx.fill_rect(cx - 15.0, cy - 8.0, 11.0, 9.0);
+            ctx.fill_rect(cx + 2.0, cy - 12.0, 12.0, 10.0);
+            ctx.set_stroke_style_str("#3d3421");
+            ctx.set_line_width(1.0);
+            ctx.stroke_rect(cx + 2.0, cy - 12.0, 12.0, 10.0);
+        }
+        "turret" => {
+            ctx.set_fill_style_str(dark);
+            ctx.begin_path();
+            let _ = ctx.ellipse(cx, cy - 2.0, 17.0, 9.0, 0.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+            ctx.set_fill_style_str(mid);
+            ctx.begin_path();
+            let _ = ctx.arc(cx, cy - 12.0, 10.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+            ctx.set_stroke_style_str("#1b1f16");
+            ctx.set_line_width(3.0);
+            ctx.begin_path();
+            ctx.move_to(cx + 2.0, cy - 14.0);
+            ctx.line_to(cx + 22.0, cy - 22.0);
+            ctx.stroke();
+            ctx.set_fill_style_str(light);
+            ctx.begin_path();
+            let _ = ctx.arc(cx, cy - 12.0, 4.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+        }
+        "derrick" => {
+            ctx.set_fill_style_str(dark);
+            ctx.fill_rect(cx - 13.0, cy - 3.0, 26.0, 9.0);
+            ctx.set_stroke_style_str("#8b8d75");
+            ctx.set_line_width(2.0);
+            for i in 0..4 {
+                ctx.begin_path();
+                ctx.move_to(cx - 10.0 + i as f64 * 6.0, cy);
+                ctx.line_to(cx - 2.0 + i as f64 * 1.0, cy - 36.0);
+                ctx.stroke();
+            }
+            ctx.set_stroke_style_str("#5f6250");
+            ctx.set_line_width(1.0);
+            ctx.begin_path();
+            ctx.move_to(cx - 8.0, cy - 10.0);
+            ctx.line_to(cx + 8.0, cy - 10.0);
+            ctx.move_to(cx - 5.0, cy - 20.0);
+            ctx.line_to(cx + 5.0, cy - 20.0);
+            ctx.stroke();
+            ctx.set_fill_style_str("#d7a94a");
+            ctx.begin_path();
+            let _ = ctx.arc(cx + 1.0, cy - 36.0, 3.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+        }
+        _ => {
+            iso_box(ctx, cx, cy, 24.0, 14.0, h.max(12.0), mid, dark, light);
+        }
+    }
+    if selected {
+        ctx.set_stroke_style_str("#f4d879");
+        ctx.set_line_width(1.8);
+        for ty in b.y..b.y + b.height {
+            for tx in b.x..b.x + b.width {
+                tile_polygon(ctx, tx, ty);
+                ctx.stroke();
+            }
+        }
+        // Rally line.
+        if b.owner == PLAYER && (b.rally_x != b.x || b.rally_y != b.y) {
+            let (rx, ry) = tile_point(b.rally_x as f64 + 0.5, b.rally_y as f64 + 0.5);
+            ctx.set_stroke_style_str("rgba(244, 216, 121, 0.55)");
+            ctx.set_line_width(1.2);
+            ctx.begin_path();
+            ctx.move_to(cx, cy);
+            ctx.line_to(rx, ry);
+            ctx.stroke();
+            ctx.set_fill_style_str("#f4d879");
+            ctx.begin_path();
+            let _ = ctx.arc(rx, ry, 3.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+        }
+    }
+    if b.hp < b.max_hp || selected {
+        health_bar(ctx, cx - 24.0, cy - h - 54.0, 48.0, b.hp, b.max_hp, b.owner == ENEMY);
+    }
+    if !b.train.is_empty() {
+        let slot = &b.train[0];
+        ctx.set_fill_style_str("rgba(10, 12, 8, 0.75)");
+        ctx.fill_rect(cx - 22.0, cy - h - 48.0, 44.0, 4.0);
+        ctx.set_fill_style_str("#e8bf4c");
+        ctx.fill_rect(cx - 22.0, cy - h - 48.0, 44.0 * slot.progress_percent as f64 / 100.0, 4.0);
+        let _ = def;
+    }
+}
+
+fn iso_box(
+    ctx: &CanvasRenderingContext2d,
+    cx: f64,
+    cy: f64,
+    half_w: f64,
+    half_h: f64,
+    height: f64,
+    mid: &str,
+    dark: &str,
+    light: &str,
+) {
+    let top = cy - height;
+    // Left face.
+    ctx.set_fill_style_str(dark);
+    ctx.begin_path();
+    ctx.move_to(cx - half_w, top);
+    ctx.line_to(cx, top + half_h);
+    ctx.line_to(cx, top + half_h + height);
+    ctx.line_to(cx - half_w, top + height);
+    ctx.close_path();
+    ctx.fill();
+    // Right face.
+    ctx.set_fill_style_str(mid);
+    ctx.begin_path();
+    ctx.move_to(cx + half_w, top);
+    ctx.line_to(cx, top + half_h);
+    ctx.line_to(cx, top + half_h + height);
+    ctx.line_to(cx + half_w, top + height);
+    ctx.close_path();
+    ctx.fill();
+    // Roof.
+    ctx.set_fill_style_str(light);
+    ctx.begin_path();
+    ctx.move_to(cx, top - half_h);
+    ctx.line_to(cx + half_w, top);
+    ctx.line_to(cx, top + half_h);
+    ctx.line_to(cx - half_w, top);
+    ctx.close_path();
+    ctx.fill();
+}
+
+fn health_bar(ctx: &CanvasRenderingContext2d, x: f64, y: f64, w: f64, hp: u32, max: u32, enemy: bool) {
+    let ratio = if max == 0 { 0.0 } else { (hp as f64 / max as f64).clamp(0.0, 1.0) };
+    ctx.set_fill_style_str("rgba(8, 10, 6, 0.85)");
+    ctx.fill_rect(x - 1.0, y - 1.0, w + 2.0, 5.0);
+    ctx.set_fill_style_str(if enemy { "#d9614d" } else if ratio < 0.35 { "#d98b4d" } else { "#79ad59" });
+    ctx.fill_rect(x, y, w * ratio, 3.0);
+}
+
+fn draw_effects(ctx: &CanvasRenderingContext2d, view: &GameView) {
+    for e in &view.effects {
+        match e.kind.as_str() {
+            "shot" => {
+                let (x1, y1) = tile_point(e.x, e.y);
+                let (x2, y2) = tile_point(e.x2, e.y2);
+                ctx.set_stroke_style_str("rgba(255, 222, 120, 0.9)");
+                ctx.set_line_width(1.6);
+                ctx.begin_path();
+                ctx.move_to(x1, y1 - 8.0);
+                ctx.line_to(x2, y2 - 8.0);
+                ctx.stroke();
+                ctx.set_fill_style_str("rgba(255, 240, 180, 0.9)");
+                ctx.begin_path();
+                let _ = ctx.arc(x2, y2 - 8.0, 2.4, 0.0, std::f64::consts::TAU);
+                ctx.fill();
+            }
+            "explosion" => {
+                let (x, y) = tile_point(e.x, e.y);
+                ctx.set_fill_style_str("rgba(240, 160, 70, 0.6)");
+                ctx.begin_path();
+                let _ = ctx.arc(x, y - 8.0, 9.0, 0.0, std::f64::consts::TAU);
+                ctx.fill();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn draw_build_ghost(ctx: &CanvasRenderingContext2d, input: &RenderInput, view: &GameView) {
+    let (Some(kind), Some((tx, ty))) = (input.build_kind, input.hover_tile) else {
+        return;
+    };
+    let Some(def) = view.building_types.iter().find(|d| d.id == kind) else {
+        return;
+    };
+    let blocked = footprint_blocked(view, def, tx, ty);
+    let color = if blocked {
+        "rgba(217, 97, 77, 0.28)"
+    } else {
+        "rgba(120, 169, 93, 0.30)"
+    };
+    let stroke = if blocked { "#d9614d" } else { "#9cc97c" };
+    ctx.set_fill_style_str(color);
+    ctx.set_stroke_style_str(stroke);
+    ctx.set_line_width(1.4);
+    for y in ty..ty + def.height.max(1) {
+        for x in tx..tx + def.width.max(1) {
+            if x < view.map_width && y < view.map_height {
+                tile_polygon(ctx, x, y);
+                ctx.fill();
+                ctx.stroke();
+            }
+        }
+    }
+}
+
+fn footprint_blocked(view: &GameView, def: &BuildingDef, tx: u32, ty: u32) -> bool {
+    for y in ty..ty + def.height.max(1) {
+        for x in tx..tx + def.width.max(1) {
+            if x >= view.map_width || y >= view.map_height {
+                return true;
+            }
+            let Some(tile) = view.tiles.get((y * view.map_width + x) as usize) else {
+                return true;
+            };
+            if matches!(tile.terrain, 2 | 3 | 4) || !tile.explored {
+                return true;
+            }
+            if view.buildings.iter().any(|b| {
+                x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
+            }) {
+                return true;
+            }
+        }
+    }
+    if def.requires_oil_patch {
+        return !view
+            .resources
+            .iter()
+            .any(|r| r.kind == "oil" && r.x >= tx && r.x < tx + def.width && r.y >= ty && r.y < ty + def.height);
+    }
+    false
+}
+
+fn draw_selection(ctx: &CanvasRenderingContext2d, input: &RenderInput, view: &GameView) {
+    for id in input.selection {
+        if let Some(u) = view.units.iter().find(|u| u.id == *id) {
+            let (wx, wy) = tile_point(u.x, u.y);
+            ctx.set_stroke_style_str("rgba(244, 216, 121, 0.9)");
+            ctx.set_line_width(1.4);
+            ctx.begin_path();
+            let _ = ctx.ellipse(wx, wy + 2.0, 21.0, 10.0, 0.0, 0.0, std::f64::consts::TAU);
+            ctx.stroke();
+        }
+    }
+}
+
+fn draw_hover(ctx: &CanvasRenderingContext2d, input: &RenderInput) {
+    if let Some((x, y)) = input.hover_tile {
+        let (cx, cy) = tile_center(x, y);
+        ctx.set_stroke_style_str("rgba(244, 216, 121, 0.45)");
+        ctx.set_line_width(1.0);
+        diamond_path(ctx, cx, cy);
+        ctx.stroke();
+    }
+}
+
+pub fn render_minimap(
+    canvas: &HtmlCanvasElement,
+    view: &GameView,
+    camera: Camera,
+    stage_width: f64,
+    stage_height: f64,
+) {
+    let ctx = canvas
+        .get_context("2d")
+        .ok()
+        .flatten()
+        .and_then(|c| c.dyn_into::<CanvasRenderingContext2d>().ok());
+    let Some(ctx) = ctx else { return };
+    let w = canvas.width() as f64;
+    let h = canvas.height() as f64;
+    let sx = w / view.map_width.max(1) as f64;
+    let sy = h / view.map_height.max(1) as f64;
+    ctx.set_fill_style_str("#0c0f09");
+    ctx.fill_rect(0.0, 0.0, w, h);
+    for y in 0..view.map_height {
+        for x in 0..view.map_width {
+            let Some(tile) = view.tiles.get((y * view.map_width + x) as usize) else { continue };
+            if !tile.explored {
+                continue;
+            }
+            let color = match tile.terrain {
+                1 => "#6d5b40",
+                2 => "#2d4c28",
+                3 => "#24495f",
+                4 => "#55584f",
+                _ => if tile.visible { "#3f5830" } else { "#2b3a23" },
+            };
+            ctx.set_fill_style_str(color);
+            ctx.fill_rect(x as f64 * sx, y as f64 * sy, sx + 0.4, sy + 0.4);
+        }
+    }
+    for r in &view.resources {
+        ctx.set_fill_style_str(if r.kind == "gold" { "#e8bf4c" } else { "#73b7a1" });
+        ctx.fill_rect(r.x as f64 * sx - 1.0, r.y as f64 * sy - 1.0, 3.0, 3.0);
+    }
+    for b in &view.buildings {
+        ctx.set_fill_style_str(if b.owner == ENEMY { "#d9614d" } else { "#5c9fd6" });
+        ctx.fill_rect(
+            b.x as f64 * sx,
+            b.y as f64 * sy,
+            (b.width as f64 * sx).max(2.0),
+            (b.height as f64 * sy).max(2.0),
+        );
+    }
+    for u in &view.units {
+        ctx.set_fill_style_str(if u.owner == ENEMY { "#ff9a88" } else { "#b9e1ff" });
+        ctx.fill_rect(u.x * sx - 1.0, u.y * sy - 1.0, 2.2, 2.2);
+    }
+    // Camera viewport.
+    let tl = tile_from_screen(camera, stage_width, stage_height, (0.0, 0.0));
+    let br = tile_from_screen(camera, stage_width, stage_height, (stage_width, stage_height));
+    let x0 = tl.0.min(br.0).max(0.0) * sx;
+    let y0 = tl.1.min(br.1).max(0.0) * sy;
+    let x1 = tl.0.max(br.0).min(view.map_width as f64) * sx;
+    let y1 = tl.1.max(br.1).min(view.map_height as f64) * sy;
+    ctx.set_stroke_style_str("rgba(244, 216, 121, 0.8)");
+    ctx.set_line_width(1.0);
+    ctx.stroke_rect(x0, y0, (x1 - x0).max(2.0), (y1 - y0).max(2.0));
+}

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <!-- SPDX-License-Identifier: GPL-2.0-only
+       BosWars Web, a WasmGameQueue example. Inspired by Bos Wars; no Bos Wars assets used.
+       See NOTICE.md for attribution and licensing details. -->
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BosWars Web · WasmGameQueue</title>
+  <meta name="description" content="A browser real-time strategy game in the spirit of Bos Wars. Rust game logic runs as a WebAssembly component on the WasmGameQueue deterministic command queue; the isometric front-end is Rust too.">
+  <meta name="license" content="GPL-2.0-only">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="crest">⚔</div>
+      <div>
+        <h1>BOSWARS <span>web</span></h1>
+        <p class="tagline">RTS game logic in Rust · <a href="https://github.com/gitdonohue/WasmGameQueue" target="_blank" rel="noopener">WasmGameQueue</a> in your browser · inspired by <a href="https://codeberg.org/boswars/boswars" target="_blank" rel="noopener">Bos Wars</a> · <a href="NOTICE.md">GPL-2.0-only / attribution</a></p>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="chip gold"><span id="stat-gold">0</span><small>GOLD</small></div>
+      <div class="chip oil"><span id="stat-oil">0</span><small>OIL</small></div>
+      <div class="chip"><span id="stat-supply">0/0</span><small>SUPPLY</small></div>
+      <div class="chip wave"><span id="stat-wave">—</span><small>NEXT WAVE</small></div>
+      <div class="chip clock"><span id="stat-clock">00:00</span><small>TIME</small></div>
+    </div>
+    <div class="hqbars">
+      <div class="hqbar"><label>YOUR HQ</label><div class="bar"><i id="hq-player-bar"></i></div><b id="hq-player-hp">—</b></div>
+      <div class="hqbar enemy"><label>ENEMY HQ</label><div class="bar"><i id="hq-enemy-bar"></i></div><b id="hq-enemy-hp">—</b></div>
+    </div>
+  </header>
+
+  <section class="toolbar">
+    <div class="group">
+      <button id="pause" data-act="pause" title="Pause / resume the simulation [Space]">⏸ Pause</button>
+      <div class="speeds" role="group" aria-label="Game speed">
+        <button data-act="speed" data-speed="1" class="on">1×</button>
+        <button data-act="speed" data-speed="2">2×</button>
+        <button data-act="speed" data-speed="4">4×</button>
+        <button data-act="speed" data-speed="8">8×</button>
+      </div>
+    </div>
+    <div class="group">
+      <button data-act="attack-move" title="Attack-move selected combat units [A]">⚔ Attack-move</button>
+      <button data-act="stop" title="Stop selected units [S]">✋ Stop</button>
+      <button data-act="harvest" title="Send selected workers to the nearest gold field [H]">⛏ Harvest</button>
+      <button data-act="select-army" title="Select every combat unit [Ctrl+A]">🎖 Select army</button>
+    </div>
+    <div class="group right">
+      <button data-act="validate" class="accent" title="Replay the command queue on a fresh server sequencer [V]">✔ Validate</button>
+      <button data-act="snapshot" title="Write a deterministic checkpoint snapshot [C]">📸 Snapshot</button>
+      <button data-act="export" title="Download the session as a .wgqi archive">💾 Export</button>
+      <label class="button" title="Replay a .wgqi archive">📂 Import<input id="import" type="file" accept=".wgqi" hidden></label>
+      <button data-act="overlay" title="Apply the next live-ops static data overlay">⚡ Live-Ops</button>
+      <button data-act="new" class="danger" title="Start a new battle [X]">New battle</button>
+    </div>
+  </section>
+
+  <div id="notice" class="notice info" role="status">Downloading the battlefield component…</div>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-act="tab" data-tab="battle" aria-selected="true">Battle <kbd>F1</kbd></button>
+    <button role="tab" data-act="tab" data-tab="queue" aria-selected="false">Queue &amp; validation <kbd>F2</kbd></button>
+  </nav>
+
+  <main id="tab-battle" class="battle">
+    <section class="stage">
+      <div class="canvas-wrap">
+        <canvas id="game-canvas" aria-label="BosWars battlefield"></canvas>
+        <div id="mode-hint" class="mode-hint" hidden></div>
+        <div id="gameover" class="gameover" hidden>
+          <div class="gameover-card">
+            <h2 id="gameover-title">Victory</h2>
+            <p id="gameover-text"></p>
+            <button data-act="new" class="accent">Start a new battle</button>
+          </div>
+        </div>
+        <div class="zoom-help">Wheel zoom · middle-drag pan · right-click orders</div>
+      </div>
+      <div class="stage-bottom">
+        <div class="minimap-card">
+          <div class="panel-title">SECTOR MAP</div>
+          <canvas id="minimap" width="184" height="148" aria-label="Minimap"></canvas>
+        </div>
+        <div class="log-card">
+          <div class="panel-title">BATTLE LOG</div>
+          <ul id="game-log"></ul>
+        </div>
+      </div>
+    </section>
+
+    <aside class="hud">
+      <section class="panel selection-panel">
+        <div class="panel-title">SELECTION</div>
+        <div id="selection" class="selection"><p class="muted">Nothing selected. Drag a box around units, or click a unit or building.</p></div>
+      </section>
+      <section class="panel" id="command-panel"></section>
+      <section class="panel" id="build-panel" hidden></section>
+      <section class="panel" id="train-panel" hidden></section>
+    </aside>
+  </main>
+
+  <main id="tab-queue" class="queue" hidden>
+    <section class="panel">
+      <div class="panel-title">SESSION FACTS</div>
+      <dl id="facts" class="facts"></dl>
+    </section>
+    <section class="panel">
+      <div class="panel-title">LIVE-OPS STATIC DATA</div>
+      <p class="hint">Published packs loaded in-band with <code>LoadStaticData</code>; a replay records the same bytes and digests.</p>
+      <div id="overlays" class="overlay-list"></div>
+    </section>
+    <section class="panel wide">
+      <div class="panel-title">SERVER REPLAY VALIDATION</div>
+      <div id="validation" class="validation" hidden></div>
+      <p class="hint">Uploads only the compact <code>WGQI</code> command envelopes to a fresh sequencer with a trusted artifact catalog, then compares the final state and transcript hashes.</p>
+    </section>
+    <section class="panel wide">
+      <div class="panel-title">COMMAND QUEUE</div>
+      <div class="table-wrap">
+        <table class="activity">
+          <thead><tr><th>#</th><th>Tick</th><th>Command</th><th>Status</th><th>Detail</th><th>Steps</th><th>Next event</th></tr></thead>
+          <tbody id="activity"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span><kbd>F1</kbd>/<kbd>F2</kbd> tabs</span>
+    <span><kbd>Space</kbd> pause · <kbd>1</kbd>–<kbd>4</kbd> speed</span>
+    <span><kbd>A</kbd> attack-move · <kbd>S</kbd> stop · <kbd>H</kbd> harvest</span>
+    <span><kbd>V</kbd> validate · <kbd>C</kbd> snapshot · <kbd>X</kbd> new battle</span>
+    <span><kbd>Arrows</kbd> pan · wheel zoom · <kbd>Esc</kbd> cancel</span>
+    <span class="muted">GPL-2.0-only · Inspired by <a href="https://codeberg.org/boswars/boswars" target="_blank" rel="noopener">Bos Wars</a>, © 2004–2023 Tina Petersen Jensen, Francois Beerten et al. · <a href="NOTICE.md">Attribution</a> · <a href="LICENSE">License</a>. No Bos Wars assets are included.</span>
+  </footer>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

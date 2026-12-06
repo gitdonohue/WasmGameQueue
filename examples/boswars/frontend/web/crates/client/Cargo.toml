@@ -1,0 +1,16 @@
+[package]
+name = "boswars-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Thin game-data-free BosWars session controller over the WasmGameQueue runtime"
+
+[dependencies]
+boswars-model = { path = "../model" }
+serde_json = "1"
+wasm-game-queue-runtime = { path = "../../../../../../runtimes/rust/crates/runtime", default-features = false }
+web-time = "1"
+
+[features]
+default = ["wasmtime"]
+wasmtime = ["wasm-game-queue-runtime/wasmtime"]

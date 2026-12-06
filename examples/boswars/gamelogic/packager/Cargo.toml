@@ -1,0 +1,10 @@
+[package]
+name = "boswars-packager"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Packages the BosWars logic component, canonical static data and catalog.json"
+
+[dependencies]
+boswars-data = { path = "../data" }
+wasm-game-queue-packager = { path = "../../../../runtimes/rust/crates/packager" }

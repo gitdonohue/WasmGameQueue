@@ -1,0 +1,14 @@
+[package]
+name = "boswars-logic"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Deterministic BosWars real-time strategy logic compiled to a zero-import WebAssembly Component for WasmGameQueue"
+
+[lib]
+path = "src/gamelogic.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "0.63.0", default-features = false, features = ["macros", "realloc", "std"] }
+wasm-game-queue-guest = { path = "../../../../runtimes/rust/crates/guest" }

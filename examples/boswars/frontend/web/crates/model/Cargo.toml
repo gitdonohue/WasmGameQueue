@@ -1,0 +1,12 @@
+[package]
+name = "boswars-model"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Typed BosWars commands, events, game view and snapshots generated from model/boswars.wit"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+wasm-game-queue-protocol = { path = "../../../../../../runtimes/rust/crates/protocol" }

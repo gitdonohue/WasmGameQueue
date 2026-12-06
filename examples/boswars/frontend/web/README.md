@@ -1,0 +1,18 @@
+# BosWars web front-end
+
+The Rust browser front-end for [BosWars Web](../../README.md), licensed under
+[GPL-2.0-only](../../LICENSE) with the Bos Wars attribution in [NOTICE.md](../../NOTICE.md).
+Two Rust WASM modules are built here:
+
+- `crates/ui` (`boswars-web`) — the main-thread isometric canvas renderer, HUD, input and persistence, using `web-sys`.
+- `crates/session` (`boswars-session`) — the Web Worker session controller on the [WasmGameQueue browser runtime](../../../../runtimes/web/README.md).
+
+`crates/client` is the shared, game-data-free session controller used by native tests, and `crates/model` holds the typed codecs generated from [`../../model/boswars.wit`](../../model/boswars.wit). `www/worker.js` is only the worker transport; `www/main.js` only instantiates the UI wasm.
+
+```powershell
+pwsh build.ps1
+python -m http.server -d dist 8000
+node tests/smoke.mjs
+```
+
+The build needs the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` at the version in `Cargo.lock` (on `PATH` or in `WASM_BINDGEN`). See the [example README](../../README.md) for the game rules, model generation and the full test suite.

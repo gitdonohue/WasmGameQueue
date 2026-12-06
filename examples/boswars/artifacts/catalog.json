@@ -1,0 +1,77 @@
+{
+  "gameId": "boswars",
+  "logic": {
+    "file": "boswars_logic.wasm",
+    "sha256": "308381acfea517ff3c9bb3e34872bdad6bb1a2c4c41c84ed3ad39446c3d3b006"
+  },
+  "bootstrapPacks": [
+    {
+      "id": "units-base",
+      "title": "Base Unit Roster",
+      "icon": "🎖",
+      "appliedMessage": "Base unit roster loaded.",
+      "namespace": "boswars.units",
+      "schemaVersion": "1.0.0",
+      "mode": "replace-all",
+      "file": "data/boswars.units.v1.0.0.wgqv",
+      "sha256": "fd57928b1c962f89e56ca110b047e8c5ce92d47ed4d69427612053de5d216e60"
+    },
+    {
+      "id": "buildings-base",
+      "title": "Base Building Roster",
+      "icon": "🏭",
+      "appliedMessage": "Base building roster loaded.",
+      "namespace": "boswars.buildings",
+      "schemaVersion": "1.0.0",
+      "mode": "replace-all",
+      "file": "data/boswars.buildings.v1.0.0.wgqv",
+      "sha256": "e910a1058c3d558d1d1ba4bc5d69f5efb74df84ad8602afe608243b72d6d6ef6"
+    },
+    {
+      "id": "balance-base",
+      "title": "Sector Balance",
+      "icon": "⚖",
+      "appliedMessage": "Sector balance parameters loaded.",
+      "namespace": "boswars.balance",
+      "schemaVersion": "1.0.0",
+      "mode": "replace-all",
+      "file": "data/boswars.balance.v1.0.0.wgqv",
+      "sha256": "e8f00e6e984d7fccee73dce7a38f646bf1d141ce1b714c442ad4ac73f476446b"
+    }
+  ],
+  "liveOpsOverlays": [
+    {
+      "id": "veteran-arsenal",
+      "title": "Veteran Arsenal",
+      "icon": "☢",
+      "appliedMessage": "Live-Ops: Mammoth Tank unlocked and Battle Tank upgraded!",
+      "namespace": "boswars.units",
+      "schemaVersion": "1.1.0",
+      "mode": "overlay",
+      "file": "data/boswars.units.veteran_arsenal.v1.1.0.wgqv",
+      "sha256": "ca7d69a0c85de236611e987852692c59c6ae60192a7a3343db6636b18be47a80"
+    },
+    {
+      "id": "fortified-line",
+      "title": "Fortified Line",
+      "icon": "🎯",
+      "appliedMessage": "Live-Ops: Gun Turrets reinforced with heavier autocannons.",
+      "namespace": "boswars.buildings",
+      "schemaVersion": "1.1.0",
+      "mode": "overlay",
+      "file": "data/boswars.buildings.fortified_line.v1.1.0.wgqv",
+      "sha256": "360546a0e0fdda59c560c9740b39ed6174e7680397b6c799a72ae51b10e2623a"
+    },
+    {
+      "id": "oil-rush",
+      "title": "Oil Rush",
+      "icon": "🛢",
+      "appliedMessage": "Live-Ops: Oil derricks pump twice as fast and yield more.",
+      "namespace": "boswars.balance",
+      "schemaVersion": "1.1.0",
+      "mode": "overlay",
+      "file": "data/boswars.balance.oil_rush.v1.1.0.wgqv",
+      "sha256": "a1c98f76e2ada89592c6940ff012ee3c033fed726cb91fb5f5decab828e186c6"
+    }
+  ]
+}

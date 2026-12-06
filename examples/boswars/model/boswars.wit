@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// BosWars Web, a WasmGameQueue example. It is inspired by Bos Wars but contains no Bos Wars
+// assets or source code; see NOTICE.md for attribution and licensing details.
+
+package boswars:model@1.0.0;
+
+/// BosWars game data carried across the `wasm-game-queue:core` boundary inside `structured-value`
+/// arenas (command payloads, domain events, command responses, static data packs and snapshots).
+///
+/// The component does not export this interface: `tools/wit-model-gen` reads it and generates typed
+/// Rust codecs for the guest, the native client, the browser worker and the data packager. See
+/// `tools/wit-model-gen/README.md` for the encoding rules.
+interface model {
+    /// One unit type of the `boswars.units` catalog.
+    record unit-def {
+        id: string,
+        name: string,
+        icon: string,
+        description: string,
+        hp: u32,
+        /// Fixed-point subunits per simulation tick (1024 subunits = one map tile).
+        speed: u32,
+        damage: u32,
+        /// Attack range in subunits.
+        range: u32,
+        cooldown-ticks: u32,
+        /// Sight radius in whole tiles.
+        sight: u32,
+        cost-gold: u32,
+        cost-oil: u32,
+        supply: u32,
+        train-ticks: u32,
+        /// Cargo capacity in resource units (0 when the unit cannot harvest).
+        cargo: u32,
+        can-harvest: bool,
+        can-build: bool,
+        can-attack: bool,
+    }
+
+    /// Payload of a `boswars.units` pack. In `overlay` mode units are merged by `id`.
+    record unit-catalog {
+        units: list<unit-def>,
+    }
+
+    /// One building type of the `boswars.buildings` catalog.
+    record building-def {
+        id: string,
+        name: string,
+        icon: string,
+        description: string,
+        hp: u32,
+        /// Footprint in whole tiles.
+        width: u32,
+        height: u32,
+        cost-gold: u32,
+        cost-oil: u32,
+        build-ticks: u32,
+        supply: u32,
+        sight: u32,
+        /// Workers can deliver gold here.
+        is-depot: bool,
+        /// Appears in the worker build palette.
+        buildable: bool,
+        /// Must be placed on an oil field.
+        requires-oil-patch: bool,
+        attack-damage: u32,
+        attack-range: u32,
+        attack-cooldown-ticks: u32,
+        /// Unit type ids this completed building can train.
+        produces: list<string>,
+    }
+
+    /// Payload of a `boswars.buildings` pack. In `overlay` mode buildings are merged by `id`.
+    record building-catalog {
+        buildings: list<building-def>,
+    }
+
+    /// Payload of the `boswars.balance` pack. Every field is optional so an overlay can change
+    /// only some of them.
+    record balance-config {
+        starting-gold: option<u32>,
+        starting-oil: option<u32>,
+        starting-workers: option<u32>,
+        starting-soldiers: option<u32>,
+        map-width: option<u32>,
+        map-height: option<u32>,
+        wave-interval-ticks: option<u64>,
+        first-wave-tick: option<u64>,
+        enemy-soldiers: option<u32>,
+        enemy-tanks: option<u32>,
+        enemy-turrets: option<u32>,
+        pump-interval-ticks: option<u64>,
+        oil-per-pump: option<u32>,
+        player-gold-nodes: option<u32>,
+        enemy-gold-nodes: option<u32>,
+        oil-nodes: option<u32>,
+        harvest-ticks: option<u32>,
+        wave-soldiers-base: option<u32>,
+        wave-tanks-every: option<u32>,
+    }
+
+    record move-order {
+        unit-ids: list<u32>,
+        /// Target tile.
+        x: u32,
+        y: u32,
+    }
+
+    record attack-order {
+        unit-ids: list<u32>,
+        /// Entity id of the unit or building to attack.
+        target-id: u32,
+    }
+
+    record attack-move-order {
+        unit-ids: list<u32>,
+        /// Target tile.
+        x: u32,
+        y: u32,
+    }
+
+    record harvest-order {
+        unit-ids: list<u32>,
+        /// Entity id of the gold field to mine.
+        resource-id: u32,
+    }
+
+    record build-order {
+        worker-id: u32,
+        building-id: string,
+        /// Top-left tile of the footprint.
+        x: u32,
+        y: u32,
+    }
+
+    record train-order {
+        building-id: u32,
+        unit-id: string,
+        /// Defaults to 1, capped at 5.
+        count: option<u32>,
+    }
+
+    record cancel-production {
+        building-id: u32,
+        /// The queue slot to cancel; the last one when omitted.
+        slot: option<u32>,
+    }
+
+    record stop-order {
+        unit-ids: list<u32>,
+    }
+
+    record rally-order {
+        building-id: u32,
+        x: u32,
+        y: u32,
+    }
+
+    /// Domain commands accepted by `apply-command` (`command-kind` + `payload`).
+    variant command {
+        /// Re-reads the game view without changing simulation state.
+        game-inspect,
+        move-units(move-order),
+        attack-units(attack-order),
+        attack-move-units(attack-move-order),
+        harvest-resources(harvest-order),
+        build-building(build-order),
+        train-units(train-order),
+        cancel-production(cancel-production),
+        stop-units(stop-order),
+        set-rally(rally-order),
+    }
+
+    record notice {
+        message: string,
+        /// "info", "success" or "warning".
+        tone: string,
+        x: option<u32>,
+        y: option<u32>,
+    }
+
+    record combat {
+        attacker-id: u32,
+        target-id: u32,
+        attacker-x: f64,
+        attacker-y: f64,
+        target-x: f64,
+        target-y: f64,
+        damage: u32,
+        killed: bool,
+        message: string,
+    }
+
+    record construction-complete {
+        building-id: u32,
+        building-kind: string,
+        x: u32,
+        y: u32,
+        message: string,
+    }
+
+    record unit-ready {
+        building-id: u32,
+        unit-id: string,
+        unit-kind: string,
+        entity-id: u32,
+        x: u32,
+        y: u32,
+        message: string,
+    }
+
+    record deposit {
+        /// 1 for gold, 2 for oil.
+        resource-kind: u32,
+        amount: u32,
+        gold: u32,
+        oil: u32,
+        x: u32,
+        y: u32,
+        message: string,
+    }
+
+    record wave {
+        wave: u32,
+        count: u32,
+        message: string,
+    }
+
+    record destroyed {
+        entity-id: u32,
+        /// "unit" or "building".
+        kind: string,
+        owner: u32,
+        x: u32,
+        y: u32,
+        message: string,
+    }
+
+    record game-over {
+        victory: bool,
+        message: string,
+    }
+
+    /// Domain events emitted by commands and scheduled steps (`event-kind` + `payload`).
+    variant event {
+        notice(notice),
+        combat(combat),
+        construction-complete(construction-complete),
+        unit-ready(unit-ready),
+        deposit(deposit),
+        wave(wave),
+        destroyed(destroyed),
+        game-over(game-over),
+    }
+
+    record tile-view {
+        /// 0 grass, 1 dirt, 2 forest, 3 water, 4 rock.
+        terrain: u32,
+        visible: bool,
+        explored: bool,
+    }
+
+    record unit-view {
+        id: u32,
+        kind: string,
+        name: string,
+        icon: string,
+        /// 0 player, 1 enemy.
+        owner: u32,
+        /// Tile coordinates with a fractional part.
+        x: f64,
+        y: f64,
+        hp: u32,
+        max-hp: u32,
+        /// idle, moving, attacking, harvesting, building, returning.
+        state: string,
+        activity: string,
+        /// "none", "gold" or "oil".
+        carrying-kind: string,
+        carrying: u32,
+    }
+
+    record train-slot-view {
+        unit-kind: string,
+        name: string,
+        icon: string,
+        remaining-ticks: u32,
+        total-ticks: u32,
+        progress-percent: u32,
+    }
+
+    record building-view {
+        id: u32,
+        kind: string,
+        name: string,
+        icon: string,
+        owner: u32,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        hp: u32,
+        max-hp: u32,
+        complete: bool,
+        construction-progress: u32,
+        train: list<train-slot-view>,
+        rally-x: u32,
+        rally-y: u32,
+    }
+
+    record resource-view {
+        id: u32,
+        /// "gold" or "oil".
+        kind: string,
+        x: u32,
+        y: u32,
+        amount: u32,
+        max-amount: u32,
+        has-derrick: bool,
+    }
+
+    record effect-view {
+        /// "shot", "explosion" or "deposit".
+        kind: string,
+        x: f64,
+        y: f64,
+        x2: f64,
+        y2: f64,
+        until: u64,
+    }
+
+    /// The response of every successful domain command. All derived values are computed in the guest.
+    record game-view {
+        tick: u64,
+        /// playing, victory or defeat.
+        phase: string,
+        gold: u32,
+        oil: u32,
+        supply-used: u32,
+        supply-cap: u32,
+        map-width: u32,
+        map-height: u32,
+        wave: u32,
+        next-wave-tick: option<u64>,
+        wave-interval-ticks: u64,
+        player-hq-hp: u32,
+        player-hq-max-hp: u32,
+        enemy-hq-hp: u32,
+        enemy-hq-max-hp: u32,
+        unit-count: u32,
+        army-count: u32,
+        worker-count: u32,
+        building-count: u32,
+        action-message: string,
+        units: list<unit-view>,
+        buildings: list<building-view>,
+        resources: list<resource-view>,
+        tiles: list<tile-view>,
+        effects: list<effect-view>,
+        unit-types: list<unit-def>,
+        building-types: list<building-def>,
+    }
+
+    /// One production entry inside a snapshot.
+    record train-state {
+        unit-kind: string,
+        remaining-ticks: u32,
+        total-ticks: u32,
+    }
+
+    /// One unit inside a snapshot. Positions use fixed-point subunits (1024 per tile).
+    record unit-state {
+        id: u32,
+        kind: string,
+        owner: u32,
+        x: u32,
+        y: u32,
+        hp: u32,
+        /// 0 idle, 1 move, 2 attack, 3 harvest, 4 build, 5 attack-move.
+        state: u32,
+        target-id: u32,
+        resource-id: u32,
+        /// Packed path tiles (`y * map-width + x`).
+        path: list<u32>,
+        dest-x: u32,
+        dest-y: u32,
+        cooldown-until: u64,
+        /// 0 none, 1 gold, 2 oil.
+        carry-kind: u32,
+        carry-amount: u32,
+        gather-until: u64,
+        /// 1 when a harvest duty continues after a delivery.
+        resume-harvest: bool,
+        builder-target: u32,
+    }
+
+    /// One building inside a snapshot.
+    record building-state {
+        id: u32,
+        kind: string,
+        owner: u32,
+        x: u32,
+        y: u32,
+        hp: u32,
+        complete: bool,
+        progress: u32,
+        build-total: u32,
+        builder-id: u32,
+        train: list<train-state>,
+        rally-x: u32,
+        rally-y: u32,
+        pump-until: u64,
+        cooldown-until: u64,
+    }
+
+    record resource-state {
+        id: u32,
+        /// 1 gold, 2 oil.
+        kind: u32,
+        x: u32,
+        y: u32,
+        amount: u32,
+        max-amount: u32,
+    }
+
+    /// The complete dynamic state of a BosWars session, carried in `state-snapshot.structured-state`
+    /// and hashed by `compute-state-hash`. Static catalogs are replayed from the queue, not stored here.
+    record simulation-state {
+        seed: u64,
+        next-id: u32,
+        gold: u32,
+        oil: u32,
+        /// 0 playing, 1 victory, 2 defeat.
+        phase: u32,
+        wave: u32,
+        next-wave-tick: u64,
+        map-width: u32,
+        map-height: u32,
+        terrain: list<u32>,
+        explored: list<bool>,
+        units: list<unit-state>,
+        buildings: list<building-state>,
+        resources: list<resource-state>,
+    }
+}
