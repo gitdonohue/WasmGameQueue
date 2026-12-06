@@ -13,6 +13,7 @@ mod cpp_bin;
 mod cpp_gen;
 mod csharp_bin;
 mod csharp_gen;
+mod js_gen;
 mod model;
 mod rust_bin;
 mod rust_gen;
@@ -32,6 +33,7 @@ struct Args {
     guest: Option<(PathBuf, String)>,
     host: Option<(PathBuf, String)>,
     cpp: Option<(PathBuf, String)>,
+    js: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args> {
@@ -49,6 +51,7 @@ fn parse_args() -> Result<Args> {
     let mut host_ns = None;
     let mut cpp_out = None;
     let mut cpp_ns = None;
+    let mut js_out = None;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -67,6 +70,7 @@ fn parse_args() -> Result<Args> {
             "--host-namespace" => host_ns = Some(value()?),
             "--cpp" => cpp_out = Some(PathBuf::from(value()?)),
             "--cpp-namespace" => cpp_ns = Some(value()?),
+            "--js" => js_out = Some(PathBuf::from(value()?)),
             "-h" | "--help" => {
                 println!("{}", include_str!("usage.txt"));
                 std::process::exit(0);
@@ -103,6 +107,7 @@ fn parse_args() -> Result<Args> {
         guest: pair(guest_out, guest_ns, ("--csharp-guest", "--guest-namespace"))?,
         host: pair(host_out, host_ns, ("--csharp-host", "--host-namespace"))?,
         cpp: pair(cpp_out, cpp_ns, ("--cpp", "--cpp-namespace"))?,
+        js: js_out,
     })
 }
 
@@ -155,6 +160,15 @@ fn run() -> Result<()> {
         };
         outputs.push((path.clone(), cpp_gen::emit(&model, &opts)));
     }
+    if let Some(path) = &args.js {
+        if !args.binary {
+            bail!("--js needs --binary: only the binary encoding is generated for JavaScript");
+        }
+        let opts = js_gen::JsOptions {
+            source: source.clone(),
+        };
+        outputs.push((path.clone(), js_gen::emit(&model, &opts)));
+    }
     for (target, flavor) in [
         (&args.guest, csharp_gen::Flavor::Guest),
         (&args.host, csharp_gen::Flavor::Host),
@@ -171,7 +185,7 @@ fn run() -> Result<()> {
     }
     if outputs.is_empty() {
         bail!(
-            "nothing to generate: pass --rust, --rust-guest, --csharp-guest, --csharp-host and/or --cpp"
+            "nothing to generate: pass --rust, --rust-guest, --csharp-guest, --csharp-host, --cpp and/or --js"
         );
     }
 

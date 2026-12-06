@@ -226,10 +226,15 @@ impl CropDef {
         w.u32(self.base_sell_price);
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -246,8 +251,13 @@ impl CropDef {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -274,10 +284,15 @@ impl CropCatalog {
         }
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -289,8 +304,13 @@ impl CropCatalog {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -351,10 +371,15 @@ impl EconomyConfig {
         }
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), true)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), true)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -376,8 +401,13 @@ impl EconomyConfig {
 
     /// Decodes a value that holds exactly one record; the empty value decodes as a record without any field set.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         if bytes.is_empty() {
             return Ok(Self::default());
         }
@@ -409,10 +439,15 @@ impl MarketBuy {
         }
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -426,8 +461,13 @@ impl MarketBuy {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -456,10 +496,15 @@ impl FarmPlant {
         }
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -473,8 +518,13 @@ impl FarmPlant {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -501,10 +551,15 @@ impl FarmHarvest {
         }
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), true)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), true)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -517,8 +572,13 @@ impl FarmHarvest {
 
     /// Decodes a value that holds exactly one record; the empty value decodes as a record without any field set.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         if bytes.is_empty() {
             return Ok(Self::default());
         }
@@ -553,10 +613,15 @@ impl InventorySell {
         }
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), true)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), true)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -570,8 +635,13 @@ impl InventorySell {
 
     /// Decodes a value that holds exactly one record; the empty value decodes as a record without any field set.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         if bytes.is_empty() {
             return Ok(Self::default());
         }
@@ -685,10 +755,15 @@ impl SeedBought {
         w.str(self.message.as_str());
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -705,8 +780,13 @@ impl SeedBought {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -742,10 +822,15 @@ impl MarketRotated {
         w.str(self.message.as_str());
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -761,8 +846,13 @@ impl MarketRotated {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -793,10 +883,15 @@ impl CropPlanted {
         w.str(self.message.as_str());
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -812,8 +907,13 @@ impl CropPlanted {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -842,10 +942,15 @@ impl CropHarvested {
         w.str(self.message.as_str());
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -860,8 +965,13 @@ impl CropHarvested {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -892,10 +1002,15 @@ impl CropSold {
         w.str(self.message.as_str());
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -911,8 +1026,13 @@ impl CropSold {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -939,10 +1059,15 @@ impl PlotPurchased {
         w.str(self.message.as_str());
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -956,8 +1081,13 @@ impl PlotPurchased {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -986,10 +1116,15 @@ impl CropMatured {
         w.str(self.message.as_str());
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -1004,8 +1139,13 @@ impl CropMatured {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -1149,10 +1289,15 @@ impl PlotView {
         }
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -1172,8 +1317,13 @@ impl PlotView {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -1200,10 +1350,15 @@ impl SeedStackView {
         w.u32(self.amount);
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -1217,8 +1372,13 @@ impl SeedStackView {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -1249,10 +1409,15 @@ impl CropStackView {
         w.u32(self.total_sell_value);
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -1268,8 +1433,13 @@ impl CropStackView {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -1312,10 +1482,15 @@ impl MarketListingView {
         w.bool(self.is_modified);
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -1337,8 +1512,13 @@ impl MarketListingView {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {
@@ -1418,10 +1598,15 @@ impl FarmView {
         }
     }
 
-    pub fn to_structured_value(&self) -> StructuredValue {
+    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = Writer::default();
         self.write(&mut w);
-        envelope(w.finish(), false)
+        w.finish()
+    }
+
+    pub fn to_structured_value(&self) -> StructuredValue {
+        envelope(self.to_bytes(), false)
     }
 
     /// Reads the fields written by [`Self::write`].
@@ -1455,8 +1640,13 @@ impl FarmView {
 
     /// Decodes a value that holds exactly one record.
     pub fn decode(value: &StructuredValue) -> Result<Self, ModelError> {
+        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload { type_name: Self::TYPE_NAME })?;
+        Self::from_bytes(bytes)
+    }
+
+    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let invalid = || ModelError::InvalidPayload { type_name: Self::TYPE_NAME };
-        let bytes = bytes_of(value).ok_or_else(invalid)?;
         let mut r = Reader::new(bytes);
         let record = Self::read(&mut r)?;
         if !r.is_at_end() {

@@ -15,5 +15,6 @@ Options:
   --host-namespace <ns>       Namespace of the host codecs
   --cpp <out.hpp>             Write a C++20 header for hosts (wasm-game-queue C++ runtime, runtimes/cpp)
   --cpp-namespace <ns>        Namespace of the C++ codecs
+  --js <out.js>               Write JavaScript (ES module) codecs; needs --binary
   --binary                    Use the schema-driven binary encoding instead of keyed mappings
   --check                     Fail if a generated file differs instead of writing it

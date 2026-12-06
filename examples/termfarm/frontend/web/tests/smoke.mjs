@@ -9,6 +9,7 @@ const dist = process.argv[2]
   ? pathToFileURL(process.argv[2].replace(/[\\/]?$/, '/'))
   : new URL('../dist/', import.meta.url);
 const { initSync, TermFarmWeb } = await import(new URL('pkg/termfarm_web.js', dist));
+const { decodeFarmView } = await import(new URL('model.generated.js', dist));
 initSync({ module: readFileSync(new URL('pkg/termfarm_web_bg.wasm', dist)) });
 
 const artifacts = new URL('artifacts/', dist);
@@ -20,6 +21,7 @@ for (const f of TermFarmWeb.requiredFiles(catalog.toString())) {
 
 const game = new TermFarmWeb(files);
 const state = () => JSON.parse(game.state());
+const farm = () => decodeFarmView(game.farm());
 const ok = (json) => {
   const r = JSON.parse(json);
   assert.ok(r.ok, r.message);
@@ -28,7 +30,9 @@ const ok = (json) => {
 
 game.newSession(42n);
 assert.equal(state().sequencerState, 'Active');
-const seed = state().farm.market[0].id;
+assert.equal(farm().coins, 150);
+assert.equal(farm().plots.length, 3);
+const seed = farm().marketListings[0].id;
 ok(game.buySeed(seed, 2));
 ok(game.plant(seed, undefined));
 ok(game.plant(seed, 1));
@@ -44,5 +48,6 @@ assert.equal(report.clientTranscript, report.serverTranscript);
 const replay = new TermFarmWeb(files);
 replay.loadArchive(game.exportArchive());
 assert.equal(replay.state().length > 0, true);
-assert.equal(JSON.parse(replay.state()).farm.coins, state().farm.coins);
+assert.equal(decodeFarmView(replay.farm()).coins, farm().coins);
+assert.deepEqual(decodeFarmView(replay.farm()), farm());
 console.log(`ok: ${report.message}`);

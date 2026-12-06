@@ -1,6 +1,11 @@
 // TermFarm web front-end. All game rules run in the worker (WasmGameQueue + game logic component);
 // this file only draws the state the worker sends back and forwards player input.
 
+import { decodeFarmView } from './model.generated.js';
+
+// The farm view arrives in the binary encoding of model/termfarm.wit and is decoded by the generated
+// codecs. The idle-frame projections below mirror the Rust client (models.rs).
+
 const SAVE_KEY = 'termfarm.wgqi';
 const $ = (id) => document.getElementById(id);
 
@@ -8,6 +13,7 @@ const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'modu
 const pending = new Map();
 let nextId = 1;
 let state = null;
+let farm = null;
 let selectedSeed = null;
 let liveClock = true;
 let activeTab = 'farm';
@@ -21,6 +27,7 @@ worker.onmessage = ({ data }) => {
     return;
   }
   state = data.state;
+  farm = decodeFarmView(data.farm);
   render();
   resolve(data.result);
 };
@@ -110,9 +117,28 @@ function formatTicks(t) {
   return `${s}s`;
 }
 
+const tickNow = () => state?.tick ?? 0;
+const isReadyAt = (p, tick) => !p.isEmpty && (p.isReady || tick >= (p.readyAt ?? 0));
+const remainingAt = (p, tick) => (p.isEmpty || tick >= (p.readyAt ?? 0) ? 0 : p.readyAt - tick);
+function progressAt(p, tick) {
+  if (p.isEmpty) return 0;
+  const plantedAt = p.plantedAt ?? 0;
+  const growTime = p.growTime ?? 0;
+  if (growTime === 0 || tick >= (p.readyAt ?? 0)) return 1;
+  if (tick <= plantedAt) return 0;
+  return Math.min(1, Math.max(0, (tick - plantedAt) / growTime));
+}
+function formatDuration(seconds) {
+  const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  if (h) return `${h}h ${pad(m)}m ${pad(s)}s`;
+  if (m) return `${m}m ${pad(s)}s`;
+  return `${s}s`;
+}
 function render() {
-  if (!state) return;
-  const f = state.farm;
+  if (!state || !farm) return;
+  const f = farm;
+  const tick = state.tick;
   if (!f.seeds.some((s) => s.id === selectedSeed)) selectedSeed = f.seeds[0]?.id ?? null;
 
   const nextEvent = state.nextEventTick == null ? 'none' : `in ${formatTicks(Math.max(0, state.nextEventTick - state.tick))}`;
@@ -134,14 +160,15 @@ function render() {
   $('buy-plot').textContent = `➕ Buy plot (${coins(f.nextPlotPrice)})`;
   $('buy-plot').disabled = !f.canBuyPlot;
   $('plots').innerHTML = f.plots.map((p) => {
-    if (p.empty) {
+    if (p.isEmpty) {
       return `<button class="plot empty" data-plot="${p.index}" title="Plant ${esc(selectedSeed ?? 'a seed')} here">
         <span class="icon">🟫</span><span class="label">Plot ${p.index + 1} · empty</span></button>`;
     }
-    const pct = Math.round(p.progress * 100);
-    return `<button class="plot ${p.ready ? 'ready' : ''}" data-plot="${p.index}" ${p.ready ? '' : 'disabled'} title="${p.ready ? 'Harvest' : 'Growing'}">
-      <span class="icon">${esc(p.ready ? p.icon : '🌱')}</span>
-      <span class="label">${esc(p.cropId)} · ${p.ready ? 'ready!' : esc(p.remaining)}</span>
+    const ready = isReadyAt(p, tick);
+    const pct = Math.round(progressAt(p, tick) * 100);
+    return `<button class="plot ${ready ? 'ready' : ''}" data-plot="${p.index}" ${ready ? '' : 'disabled'} title="${ready ? 'Harvest' : 'Growing'}">
+      <span class="icon">${esc(ready ? p.icon : '🌱')}</span>
+      <span class="label">${esc(p.cropId)} · ${ready ? 'ready!' : esc(formatDuration(remainingAt(p, tick)))}</span>
       <span class="bar"><i style="width:${pct}%"></i></span></button>`;
   }).join('');
 
@@ -159,13 +186,13 @@ function render() {
 
   // Market
   const trend = f.marketTrendPercent;
-  $('market-info').innerHTML = `Market trend <b class="${trend >= 0 ? 'up' : 'down'}">${trend >= 0 ? '+' : ''}${trend}%</b> · next rotation in <b>${esc(f.marketRotationRemaining)}</b>`;
+  $('market-info').innerHTML = `Market trend <b class="${trend >= 0 ? 'up' : 'down'}">${trend >= 0 ? '+' : ''}${trend}%</b> · next rotation in <b>${esc(formatDuration(Math.max(0, f.nextMarketRotationTick - tick)))}</b>`;
   $('rotate').textContent = `🔄 Rotate now (${coins(f.manualRotateCost)})`;
   $('rotate').disabled = !f.canRotateMarket;
-  $('market').innerHTML = f.market.map((m, i) => `<div class="listing">
+  $('market').innerHTML = f.marketListings.map((m, i) => `<div class="listing">
       <div class="title"><span class="icon">${esc(m.icon)}</span>${esc(m.id)} <kbd>${i + 1}</kbd></div>
-      <div class="meta">Seed ${coins(m.buyPrice)} · crop sells ${coins(m.sellPrice)} · grows ${esc(m.growTime)}</div>
-      <div class="meta">Profit/seed <b class="${m.profitPerSeed >= 0 ? 'up' : 'down'}">${m.profitPerSeed}</b> · trend <span class="${m.trendPercent >= 0 ? 'up' : 'down'}">${m.trendPercent >= 0 ? '+' : ''}${m.trendPercent}%</span>${m.modified ? ' · <b>event price</b>' : ''}</div>
+      <div class="meta">Seed ${coins(m.buyPrice)} · crop sells ${coins(m.sellPrice)} · grows ${esc(formatDuration(m.growTime))}</div>
+      <div class="meta">Profit/seed <b class="${m.profitPerSeed >= 0 ? 'up' : 'down'}">${m.profitPerSeed}</b> · trend <span class="${m.trendPercent >= 0 ? 'up' : 'down'}">${m.trendPercent >= 0 ? '+' : ''}${m.trendPercent}%</span>${m.isModified ? ' · <b>event price</b>' : ''}</div>
       <div class="group"><button data-buy="${esc(m.id)}" data-amount="1" ${f.coins < m.buyPrice ? 'disabled' : ''}>Buy 1</button>
       <button data-buy="${esc(m.id)}" data-amount="5" ${f.coins < m.buyPrice * 5 ? 'disabled' : ''}>Buy 5</button></div></div>`).join('')
     || '<span class="empty-note">The market is empty.</span>';
@@ -225,7 +252,7 @@ function plantSelected(plot) {
 }
 
 function buySlot(slot, amount) {
-  const listing = state?.farm.market[slot];
+  const listing = farm?.marketListings[slot];
   if (!listing) {
     notify(`No seed in market slot #${slot + 1}.`, 'warning');
     return;
@@ -234,7 +261,7 @@ function buySlot(slot, amount) {
 }
 
 function cycleSeed(delta) {
-  const seeds = state?.farm.seeds ?? [];
+  const seeds = farm?.seeds ?? [];
   if (!seeds.length) return;
   const i = Math.max(0, seeds.findIndex((s) => s.id === selectedSeed));
   selectedSeed = seeds[(i + delta + seeds.length) % seeds.length].id;
@@ -248,9 +275,9 @@ document.addEventListener('click', (e) => {
   if (d.tab) showTab(d.tab);
   else if (d.seed) { selectedSeed = d.seed; render(); }
   else if (d.plot !== undefined) {
-    const plot = state.farm.plots[Number(d.plot)];
-    if (plot.empty) plantSelected(plot.index);
-    else if (plot.ready) action('harvest', plot.index);
+    const plot = farm.plots[Number(d.plot)];
+    if (plot.isEmpty) plantSelected(plot.index);
+    else if (isReadyAt(plot, tickNow())) action('harvest', plot.index);
   } else if (d.buy) action('buySeed', d.buy, Number(d.amount)).then((ok) => ok && (selectedSeed = d.buy) && render());
   else if (d.sell) action('sell', d.sell, 0);
   else if (d.overlay) action('applyOverlay', d.overlay);

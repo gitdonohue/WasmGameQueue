@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 use termfarm_client::runtime::CatalogError;
-use termfarm_client::{FarmView, SessionController, TermFarmCatalog, format_duration};
+use termfarm_client::{SessionController, TermFarmCatalog, format_duration};
 use wasm_bindgen::prelude::*;
 use wasm_game_queue_web::BrowserComponentSandboxFactory;
 
@@ -163,7 +163,14 @@ impl TermFarmWeb {
         }
     }
 
-    /// Everything the UI draws, as JSON.
+    /// The current farm view in the binary encoding of `model/termfarm.wit`, decoded in JavaScript by
+    /// the generated `www/model.generated.js`. The idle-frame projections (ready, remaining, ...) are
+    /// computed there from the display tick in `state()`.
+    pub fn farm(&self) -> Vec<u8> {
+        self.session.current_farm.to_bytes()
+    }
+
+    /// Everything the UI draws except the farm view, as JSON.
     pub fn state(&self) -> String {
         let s = &self.session;
         let tick = s.display_tick;
@@ -214,54 +221,7 @@ impl TermFarmWeb {
             "namespaces": s.active_static_data_namespaces(),
             "overlays": overlays,
             "activity": activity,
-            "farm": farm_json(&s.current_farm, tick),
         })
         .to_string()
     }
-}
-
-fn farm_json(f: &FarmView, tick: u64) -> Value {
-    json!({
-        "coins": f.coins,
-        "totalPlots": f.total_plots,
-        "readyToHarvest": f.ready_to_harvest,
-        "growingCrops": f.growing_crops,
-        "totalSeeds": f.total_seeds,
-        "totalCrops": f.total_crops,
-        "totalBarnValue": f.total_barn_value,
-        "nextPlotPrice": f.next_plot_price,
-        "canBuyPlot": f.can_buy_plot,
-        "manualRotateCost": f.manual_rotate_cost,
-        "canRotateMarket": f.can_rotate_market,
-        "marketTrendPercent": f.market_trend_percent,
-        "marketRotationTicks": f.market_rotation_ticks,
-        "nextMarketRotationTick": f.next_market_rotation_tick,
-        "marketRotationRemaining": format_duration(f.market_rotation_remaining_at(tick)),
-        "plots": f.plots.iter().map(|p| json!({
-            "index": p.index,
-            "empty": p.is_empty,
-            "ready": p.is_ready_at(tick),
-            "cropId": p.crop_id,
-            "icon": p.icon,
-            "progress": p.progress_at(tick),
-            "remaining": format_duration(p.remaining_at(tick)),
-            "readyAt": p.ready_at,
-            "plantedAt": p.planted_at,
-        })).collect::<Vec<_>>(),
-        "seeds": f.seeds.iter().map(|s| json!({
-            "id": s.id, "icon": s.icon, "amount": s.amount,
-        })).collect::<Vec<_>>(),
-        "crops": f.crops.iter().map(|c| json!({
-            "id": c.id, "icon": c.icon, "amount": c.amount,
-            "unitSellPrice": c.unit_sell_price, "totalSellValue": c.total_sell_value,
-        })).collect::<Vec<_>>(),
-        "market": f.market_listings.iter().map(|m| json!({
-            "id": m.id, "icon": m.icon,
-            "buyPrice": m.buy_price, "sellPrice": m.sell_price,
-            "baseBuyPrice": m.base_buy_price, "baseSellPrice": m.base_sell_price,
-            "growTime": format_duration(m.grow_time),
-            "profitPerSeed": m.profit_per_seed, "trendPercent": m.trend_percent,
-            "modified": m.is_modified,
-        })).collect::<Vec<_>>(),
-    })
 }

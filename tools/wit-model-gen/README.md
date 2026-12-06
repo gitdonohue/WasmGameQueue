@@ -29,6 +29,7 @@ Add `--check` to fail instead of writing when a generated file is out of date, a
 | `--rust-guest` | `VTree` / `ArenaView` and the wit-bindgen types of `runtimes/rust/crates/guest` | Rust guest components |
 | `--csharp-guest` | `VTree` / `ArenaView` of `runtimes/dotnet/guest/WasmGameQueue.Guest` and the wit-bindgen types | C# guest components (also builds in-process) |
 | `--csharp-host` | `StructuredValue` / `StructuredValueBuilder` of `WasmGameQueue.Protocol` | .NET clients, static data packagers |
+| `--js` | none (self-contained ES module; needs `--binary`) | Browser front-ends: `decodeX(bytes)` / `encodeX(value)` per record as plain camelCase objects (absent options are `null`), `decodeCommand(kind, bytes)` / `encodeCommand({kind, value})` per variant. `u64` / `s64` are numbers and a value beyond +-2^53 is a `ModelError` |
 | `--cpp` | `wgq::StructuredValue` / `wgq::ValueTree` of the C++20 runtime (`runtimes/cpp`) | C++ clients and tools. One self-contained header: records become structs with `to_value_tree()` / `decode()`, variants become classes with a case factory per case, `kind()`, `payload()`, `decode(kind, payload)` and `as_<case>()` accessors, and decoding failures throw `ModelError` |
 
 ## Encoding rules
@@ -54,7 +55,7 @@ with older data.
 
 By default every record is a keyed `mapping`, so each message repeats its field names. `--binary`
 instead generates a schema-driven encoding (for every output: `--rust`, `--rust-guest`,
-`--csharp-guest`, `--csharp-host` and `--cpp`) that both sides derive from the same WIT, so no
+`--csharp-guest`, `--csharp-host`, `--cpp` and `--js`) that both sides derive from the same WIT, so no
 names travel on the wire. It is used by [`examples/termfarm`](../../examples/termfarm) and
 [`examples/termfarm2`](../../examples/termfarm2), whose guests and clients are byte-compatible; without
 the flag you get the mapping encoding. The generated code is self-contained (a small `ModelWriter` / `ModelReader` is emitted

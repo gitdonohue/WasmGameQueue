@@ -35,3 +35,8 @@ Invoke-Generator @(
     "--rust", (Join-Path $root "gamelogic/data/src/model.generated.rs"),
     "--rust-protocol", "wasm_game_queue_protocol"
 )
+
+# JavaScript codecs of the web front-end, which reads the farm view bytes directly.
+Invoke-Generator @(
+    "--js", (Join-Path $root "frontend/web/www/model.generated.js")
+)

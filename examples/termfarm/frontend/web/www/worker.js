@@ -61,7 +61,7 @@ self.onmessage = async ({ data: { id, method, args } }) => {
   try {
     await ready;
     const result = handlers[method](...(args ?? []));
-    postMessage({ id, result, state: parse(game.state()) });
+    postMessage({ id, result, state: parse(game.state()), farm: game.farm() });
   } catch (e) {
     postMessage({ id, error: String(e?.message ?? e) });
   }

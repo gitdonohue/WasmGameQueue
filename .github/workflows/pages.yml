@@ -62,6 +62,10 @@ jobs:
         with:
           node-version: 22
 
+      - name: Test the generated JavaScript codecs
+        working-directory: examples/termfarm/frontend/web
+        run: node tests/model.mjs
+
       - name: Smoke test
         working-directory: examples/termfarm/frontend/web
         run: node tests/smoke.mjs "$GITHUB_WORKSPACE/site/termfarm"

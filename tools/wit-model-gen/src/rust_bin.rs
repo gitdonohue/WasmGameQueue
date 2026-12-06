@@ -323,13 +323,18 @@ fn record(out: &mut String, r: &Record) {
     }
     let _ = writeln!(out, "    }}\n");
 
+    let _ = writeln!(out, "    /// The encoded bytes, as carried in the `bytes-val` node of `to_structured_value`.");
+    let _ = writeln!(out, "    pub fn to_bytes(&self) -> Vec<u8> {{");
+    let _ = writeln!(out, "        let mut w = Writer::default();");
+    let _ = writeln!(out, "        self.write(&mut w);");
+    let _ = writeln!(out, "        w.finish()");
+    let _ = writeln!(out, "    }}\n");
+
     let _ = writeln!(
         out,
         "    pub fn to_structured_value(&self) -> StructuredValue {{"
     );
-    let _ = writeln!(out, "        let mut w = Writer::default();");
-    let _ = writeln!(out, "        self.write(&mut w);");
-    let _ = writeln!(out, "        envelope(w.finish(), {all_optional})");
+    let _ = writeln!(out, "        envelope(self.to_bytes(), {all_optional})");
     let _ = writeln!(out, "    }}\n");
 
     let _ = writeln!(
@@ -392,9 +397,23 @@ fn record(out: &mut String, r: &Record) {
     );
     let _ = writeln!(
         out,
+        "        let bytes = bytes_of(value).ok_or(ModelError::InvalidPayload {{ type_name: Self::TYPE_NAME }})?;"
+    );
+    let _ = writeln!(out, "        Self::from_bytes(bytes)");
+    let _ = writeln!(out, "    }}\n");
+
+    let _ = writeln!(
+        out,
+        "    /// Decodes the bytes of exactly one record (see [`Self::to_bytes`])."
+    );
+    let _ = writeln!(
+        out,
+        "    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {{"
+    );
+    let _ = writeln!(
+        out,
         "        let invalid = || ModelError::InvalidPayload {{ type_name: Self::TYPE_NAME }};"
     );
-    let _ = writeln!(out, "        let bytes = bytes_of(value).ok_or_else(invalid)?;");
     if all_optional {
         let _ = writeln!(
             out,
