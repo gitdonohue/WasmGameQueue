@@ -6,18 +6,18 @@ An end-to-end idle farming game built on **WasmGameQueue**, adapting the game me
 | --- | --- | --- |
 | Game logic (WebAssembly Component) | **Rust** (`wit-bindgen`, `wasm32-unknown-unknown`) | `gamelogic/logic` |
 | Static balance data + live-ops overlays | **Rust** | `gamelogic/data` |
-| Terminal UI on the Rust runtime | Rust + ratatui | `rust/` |
-| Terminal UI on the .NET runtime | C# + Termina | `dotnet/src/TermFarm.Cli` |
-| Terminal UI on the C++ runtime | C++20 + [termbox2](https://github.com/termbox/termbox2) | `cpp/` |
-| Desktop UI on the .NET runtime | C# + WinUI 3 | `dotnet/src/TermFarm.App` |
-| Web UI on the browser runtime ([play online](https://gitdonohue.github.io/WasmGameQueue/termfarm/)) | Rust (`wasm-bindgen`) + JavaScript | `web/` |
+| Terminal UI on the Rust runtime | Rust + ratatui | `frontend/rust/` |
+| Terminal UI on the .NET runtime | C# + Termina | `frontend/dotnet/src/TermFarm.Cli` |
+| Terminal UI on the C++ runtime | C++20 + [termbox2](https://github.com/termbox/termbox2) | `frontend/cpp/` |
+| Desktop UI on the .NET runtime | C# + WinUI 3 | `frontend/dotnet/src/TermFarm.App` |
+| Web UI on the browser runtime ([play online](https://gitdonohue.github.io/WasmGameQueue/termfarm/)) | Rust (`wasm-bindgen`) + JavaScript | `frontend/web/` |
 
 - **Guest Game Logic (`examples/termfarm/gamelogic/logic/`)**: Authored in **Rust** (`wasm32-unknown-unknown` + `wit-bindgen`) implementing [`wit/game-queue.wit`](../../wit/game-queue.wit) (`wasm-game-queue:core@0.1.0`) with zero ambient WASI or host function imports, compiled into [`artifacts/termfarm_logic.wasm`](artifacts/termfarm_logic.wasm). Computes all simulation rules, derived market/barn metrics, and deterministic domain event messages.
 - **Rust-Authored Static Data Packs (`examples/termfarm/gamelogic/data/`)**: All 13 `termfarm` crops (`wheat`, `carrot`, `corn`, `potato`, `tomato`, `strawberry`, `grape`, `watermelon`, `broccoli`, `avocado`, `mango`, `cantaloupe`, `lemon`), economy/plot/market parameters, and the **Harvest Festival** `DataLoadMode.Overlay` live-ops patch (adding `🎃 pumpkin` and seasonal prices) are authored in Rust and compiled by `gamelogic/packager/` into canonical binary `.wgqv` `StructuredValue` packs + [`artifacts/catalog.json`](artifacts/catalog.json). Neither the .NET nor the Rust host contains any game balance data. Both hosts load packs in-band via `LoadStaticData` queue commands with SHA-256 verification.
 - **Next-Event Sparse Fast-Forwarding**: Every command and autonomous step returns `event-schedule::after-ticks(delta)` pointing to the earliest maturing crop or autonomous market rotation. Live 1 Hz client ticks make **zero** WASM calls on idle seconds, and server validation replays hours of offline play in milliseconds.
-- **Cross-Platform Terminal UI CLI (`examples/termfarm/dotnet/src/TermFarm.Cli/`)**: `.NET 10` reactive Terminal UI built with [**Termina**](https://github.com/Aaronontheweb/termina) (`ReactiveViewModel` + `ReactivePage` + `ProgressBarNode`), featuring **Farm**, **Inventory**, **Market**, and **Queue & Server Validation** tabs, full keyboard controls, time-warp shortcuts, and shared `.wgqi` autosave persistence.
-- **Rust Terminal UI CLI (`examples/termfarm/rust/`)**: A 100% Rust host + front-end over [`runtimes/rust`](../../runtimes/rust), built with **ratatui**, with the same tabs and keys as the Termina CLI. `crates/client` (`termfarm-client`) is the game-data-free session controller; `crates/cli` (`termfarm-cli`, binary `termfarm`) is the TUI. Its `InitSession` profile matches the .NET client, so `.wgqi` archives replay identically on either host.
-- **Windows Desktop UI (`examples/termfarm/dotnet/src/TermFarm.App/`)**: Native `.NET 10` **Windows App SDK (WinUI 3)** unpackaged desktop front-end sharing the exact same thin `TermFarm.Client` controller, Rust artifacts, and `.wgqi` session archive.
+- **Cross-Platform Terminal UI CLI (`examples/termfarm/frontend/dotnet/src/TermFarm.Cli/`)**: `.NET 10` reactive Terminal UI built with [**Termina**](https://github.com/Aaronontheweb/termina) (`ReactiveViewModel` + `ReactivePage` + `ProgressBarNode`), featuring **Farm**, **Inventory**, **Market**, and **Queue & Server Validation** tabs, full keyboard controls, time-warp shortcuts, and shared `.wgqi` autosave persistence.
+- **Rust Terminal UI CLI (`examples/termfarm/frontend/rust/`)**: A 100% Rust host + front-end over [`runtimes/rust`](../../runtimes/rust), built with **ratatui**, with the same tabs and keys as the Termina CLI. `crates/client` (`termfarm-client`) is the game-data-free session controller; `crates/cli` (`termfarm-cli`, binary `termfarm`) is the TUI. Its `InitSession` profile matches the .NET client, so `.wgqi` archives replay identically on either host.
+- **Windows Desktop UI (`examples/termfarm/frontend/dotnet/src/TermFarm.App/`)**: Native `.NET 10` **Windows App SDK (WinUI 3)** unpackaged desktop front-end sharing the exact same thin `TermFarm.Client` controller, Rust artifacts, and `.wgqi` session archive.
 
 ## Typed game data (`model/termfarm.wit`)
 
@@ -27,9 +27,9 @@ The game data that crosses the WIT boundary inside `structured-value` arenas is 
 | --- | --- |
 | `gamelogic/logic/src/model.generated.rs` | The Rust guest (decodes commands and data packs, encodes events and the farm view) |
 | `gamelogic/data/src/model.generated.rs` | The static data packs |
-| `rust/crates/client/src/model.generated.rs` | The Rust client |
+| `frontend/rust/crates/client/src/model.generated.rs` | The Rust client |
 | `model/TermFarm.Model.generated.cs` (`TermFarm.Model` project) | The .NET clients |
-| `cpp/src/model.generated.hpp` | The C++ client |
+| `frontend/cpp/src/model.generated.hpp` | The C++ client |
 
 The component still exports only `wasm-game-queue:core/guest-logic`, and the encoded bytes are the same as the earlier hand-written code, so recordings, saves and the static data packs are unchanged. After editing the WIT, run `build-models.bat` (or `pwsh model/generate.ps1`), then `build-gamelogic.bat`. The model is the same as [`termfarm2`](../termfarm2/model/termfarm2.wit)'s, so both guests stay interchangeable.
 
@@ -49,7 +49,7 @@ On Windows, each front-end has a launcher in `examples/termfarm/`. The CLI launc
 ### Run the Cross-Platform Termina Terminal UI (CLI)
 
 ```powershell
-dotnet run --project examples/termfarm/dotnet/src/TermFarm.Cli/TermFarm.Cli.csproj
+dotnet run --project examples/termfarm/frontend/dotnet/src/TermFarm.Cli/TermFarm.Cli.csproj
 ```
 
 CLI options: `--new` (start fresh), `--seed <u64>`, `--save <path>`, `--no-save`, `--paused`, `--help`.
@@ -57,16 +57,16 @@ CLI options: `--new` (start fresh), `--seed <u64>`, `--save <path>`, `--no-save`
 ### Run the Rust ratatui Terminal UI (CLI)
 
 ```powershell
-cd examples/termfarm/rust
+cd examples/termfarm/frontend/rust
 . ./env.ps1   # Windows only: finds MSVC/SDK libs when LIB is unset
 cargo run --release -p termfarm-cli -- [options]
 ```
 
-Or run `examples/termfarm/run-rust-cli.bat`. Same options as above, plus `--artifacts <dir>` (default: `examples/termfarm/artifacts`, or `$TERMFARM_ARTIFACTS`). The Rust CLI autosaves to `%LOCALAPPDATA%/WasmGameQueue/TermFarm/termfarm-session.wgqi`. Rust tests: `cargo test` in `examples/termfarm/rust`.
+Or run `examples/termfarm/run-rust-cli.bat`. Same options as above, plus `--artifacts <dir>` (default: `examples/termfarm/artifacts`, or `$TERMFARM_ARTIFACTS`). The Rust CLI autosaves to `%LOCALAPPDATA%/WasmGameQueue/TermFarm/termfarm-session.wgqi`. Rust tests: `cargo test` in `examples/termfarm/frontend/rust`.
 
 ### Run the C++ termbox2 Terminal UI (CLI)
 
-`cpp/` is a TermFarm front-end on the C++20 runtime ([`runtimes/cpp`](../../runtimes/cpp/README.md)) with a [termbox2](https://github.com/termbox/termbox2) TUI. It has the same tabs, keys, options and `.wgqi` autosave as the Rust and .NET CLIs, and archives replay identically across all of them. `cpp/src/controller.*` is the game-data-free session controller (its data types are generated, `cpp/src/model.generated.hpp`), `cpp/src/ui.*` draws onto an abstract cell canvas, and only `termbox_canvas.cpp` touches the terminal.
+`frontend/cpp/` is a TermFarm front-end on the C++20 runtime ([`runtimes/cpp`](../../runtimes/cpp/README.md)) with a [termbox2](https://github.com/termbox/termbox2) TUI. It has the same tabs, keys, options and `.wgqi` autosave as the Rust and .NET CLIs, and archives replay identically across all of them. `frontend/cpp/src/controller.*` is the game-data-free session controller (its data types are generated, `frontend/cpp/src/model.generated.hpp`), `frontend/cpp/src/ui.*` draws onto an abstract cell canvas, and only `termbox_canvas.cpp` touches the terminal.
 
 ```bash
 examples/termfarm/run-cpp-cli.sh [options]        # fetches the dependencies, builds and runs
@@ -76,9 +76,9 @@ or, by hand:
 
 ```bash
 runtimes/cpp/scripts/fetch-deps.sh                # Wasmtime C API + termbox2.h into runtimes/cpp/third_party
-cmake -S examples/termfarm/cpp -B examples/termfarm/cpp/build -DCMAKE_BUILD_TYPE=Release
-cmake --build examples/termfarm/cpp/build
-examples/termfarm/cpp/build/termfarm --new
+cmake -S examples/termfarm/frontend/cpp -B examples/termfarm/frontend/cpp/build -DCMAKE_BUILD_TYPE=Release
+cmake --build examples/termfarm/frontend/cpp/build
+examples/termfarm/frontend/cpp/build/termfarm --new
 ```
 
 termbox2 needs a POSIX terminal, so the interactive UI builds on Linux, macOS and WSL. On native Windows (MSVC) everything else builds, including the tests, and the headless mode works:
@@ -87,17 +87,17 @@ termbox2 needs a POSIX terminal, so the interactive UI builds on Linux, macOS an
 termfarm --frame --new --keys "1pw" --tab farm --size 100x36   # play keys, print one frame as text
 ```
 
-`--frame` is also handy for scripting and tests (`--keys` takes the keys of the footer; it never writes the default save unless `--save` is given). C++ tests: `ctest --test-dir examples/termfarm/cpp/build`.
+`--frame` is also handy for scripting and tests (`--keys` takes the keys of the footer; it never writes the default save unless `--save` is given). C++ tests: `ctest --test-dir examples/termfarm/frontend/cpp/build`.
 ### Run the Windows App SDK (WinUI 3) Desktop Game
 
 ```powershell
-dotnet run --project examples/termfarm/dotnet/src/TermFarm.App/TermFarm.App.csproj
+dotnet run --project examples/termfarm/frontend/dotnet/src/TermFarm.App/TermFarm.App.csproj
 ```
 
 ### Run End-to-End Integration Tests (Rust WASM Component on the .NET Runtime)
 
 ```powershell
-dotnet test examples/termfarm/dotnet/tests/TermFarm.Tests/TermFarm.Tests.csproj
+dotnet test examples/termfarm/frontend/dotnet/tests/TermFarm.Tests/TermFarm.Tests.csproj
 ```
 
 ### Rebuild the Rust Game Logic & Static Data Artifacts

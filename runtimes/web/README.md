@@ -10,7 +10,7 @@ Browsers cannot run WebAssembly components directly, so the sandbox does what a 
 2. Extracts the component's single core module, compiles it with `WebAssembly.Module` and instantiates it with no imports.
 3. Implements the Canonical ABI on the host side (`src/abi.rs`: layout, flattening, `cabi_realloc` lowering, lifting, `cabi_post_*` cleanup, UTF-8 strings), with the WIT types and protocol conversions in `src/wit.rs`.
 
-The browser front-end of [TermFarm](../../examples/termfarm/web/README.md) uses it. A session recorded in the browser replays on the native Rust runtime with the same transcript hash.
+The browser front-end of [TermFarm](../../examples/termfarm/frontend/web/README.md) uses it. A session recorded in the browser replays on the native Rust runtime with the same transcript hash.
 
 ## Limits
 

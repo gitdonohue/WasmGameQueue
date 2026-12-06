@@ -1,8 +1,0 @@
-[package]
-name = "termfarm2-client"
-version = "0.1.0"
-edition = "2024"
-description = "Thin game-data-free session controller connecting Rust front-ends to the WasmGameQueue runtime and the C#-authored TermFarm2 WebAssembly component"
-
-[dependencies]
-wasm-game-queue-runtime = { path = "../../../../../runtimes/rust/crates/runtime" }

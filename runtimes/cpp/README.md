@@ -36,7 +36,7 @@ Gap compared with the Rust runtime:
 - **No HMAC signing layer yet.** Signed anchors, receipts and catalog signatures (`WGQH`, `ValidationAuthority`, [§5.6](../../docs/architecture.md)) are not ported. Plain server-side replay (`process_queue` over a trusted catalog) is.
 ## Conformance with the Rust runtime
 
-`tests/termfarm_tests.cpp` replays a fixed TermFarm session and asserts the per-command state digests and the final transcript hash recorded from the Rust runtime (`cargo run --release -p termfarm-client --example golden` in `examples/termfarm/rust`). Equal values prove that both hosts lower, lift, run and hash identically. Both sandboxes must reproduce those values. The same suite replays a session on an independent sequencer, restores it from a snapshot, hosts the multi-module 	ermfarm2 component, and hosts a hand-assembled module to check trap and fuel handling.
+`tests/termfarm_tests.cpp` replays a fixed TermFarm session and asserts the per-command state digests and the final transcript hash recorded from the Rust runtime (`cargo run --release -p termfarm-client --example golden` in `examples/termfarm/frontend/rust`). Equal values prove that both hosts lower, lift, run and hash identically. Both sandboxes must reproduce those values. The same suite replays a session on an independent sequencer, restores it from a snapshot, hosts the multi-module 	ermfarm2 component, and hosts a hand-assembled module to check trap and fuel handling.
 
 ## Build
 
@@ -86,4 +86,4 @@ Errors follow the protocol's three tiers: domain rejections and lifecycle failur
 
 ## Example
 
-[`examples/termfarm/cpp`](../../examples/termfarm/cpp) is a TermFarm front-end on this runtime: a game-data-free session controller plus a [termbox2](https://github.com/termbox/termbox2) TUI.
+[`examples/termfarm/frontend/cpp`](../../examples/termfarm/frontend/cpp) is a TermFarm front-end on this runtime: a game-data-free session controller plus a [termbox2](https://github.com/termbox/termbox2) TUI.

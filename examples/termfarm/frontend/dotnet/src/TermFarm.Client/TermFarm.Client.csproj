@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>TermFarm.Client</RootNamespace>
+    <Description>Thin host session controller, artifact catalog loader, and replay validator for the TermFarm WasmGameQueue example.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Protocol\WasmGameQueue.Protocol.csproj" />
+    <ProjectReference Include="..\..\..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Runtime\WasmGameQueue.Runtime.csproj" />
+    <ProjectReference Include="..\..\..\..\model\TermFarm.Model.csproj" />
+    <ProjectReference Include="..\..\..\..\..\..\runtimes\dotnet\src\WasmGameQueue.Protocol.Generators\WasmGameQueue.Protocol.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\..\..\artifacts\catalog.json" Link="artifacts\catalog.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\..\..\..\artifacts\termfarm_logic.wasm" Link="artifacts\termfarm_logic.wasm">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\..\..\..\artifacts\data\*.wgqv" Link="artifacts\data\%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+</Project>

@@ -220,7 +220,7 @@ TEST("termfarm session restores from a snapshot and continues identically") {
 }
 
 // Transcript and state digests recorded from the Rust runtime (wasmtime) running the same script
-// (the `golden` example of examples/termfarm/rust/crates/client). Equal values prove the C++ host
+// (the `golden` example of examples/termfarm/frontend/rust/crates/client). Equal values prove the C++ host
 // lowers, lifts and hashes exactly like the Rust host.
 void check_golden_transcript(std::shared_ptr<GameComponentSandboxFactory> factory) {
     auto catalog = load_catalog();

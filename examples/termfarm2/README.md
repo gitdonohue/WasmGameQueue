@@ -22,13 +22,14 @@ examples/termfarm2/
     packager/                TermFarm2.Packager -> artifacts/ (wasm + data/*.wgqv + catalog.json)
     build.ps1                Build everything end to end
   artifacts/                 Pre-built, digest-verified artifacts (checked in)
-  rust/                      Rust front-end on runtimes/rust
-    crates/client/           termfarm2-client  - game-data-free session controller over runtimes/rust
-    crates/cli/              termfarm2-cli     - ratatui terminal UI (binary: `termfarm2`)
-  dotnet/                    .NET front-end on runtimes/dotnet
-    src/TermFarm2.Client/    game-data-free session controller
-    src/TermFarm2.Cli/       Termina terminal UI
-    src/TermFarm2.Logic.InProcess/  in-process build of the C# guest, for debugging
+  frontend/                  Front-ends
+    rust/                    Rust front-end on runtimes/rust
+      crates/client/         termfarm2-client  - game-data-free session controller over runtimes/rust
+      crates/cli/            termfarm2-cli     - ratatui terminal UI (binary: `termfarm2`)
+    dotnet/                  .NET front-end on runtimes/dotnet
+      src/TermFarm2.Client/  game-data-free session controller
+      src/TermFarm2.Cli/     Termina terminal UI
+      src/TermFarm2.Logic.InProcess/  in-process build of the C# guest, for debugging
 ```
 
 ## Typed game data (`model/termfarm2.wit`)
@@ -39,21 +40,21 @@ The game data that crosses the WIT boundary inside `structured-value` arenas is 
 | --- | --- |
 | `gamelogic/logic/TermFarm2.Model.generated.cs` | The C# guest (decodes commands and data packs, encodes events and the farm view) |
 | `model/TermFarm2.Model.generated.cs` (`TermFarm2.Model` project) | The .NET client and the static data packager |
-| `rust/crates/client/src/model.generated.rs` | The Rust client |
+| `frontend/rust/crates/client/src/model.generated.rs` | The Rust client |
 
-The component still exports only `wasm-game-queue:core/guest-logic`, and the encoded bytes are the same as the earlier hand-written code, so recordings, saves and the static data packs are unchanged. After editing the WIT, run `pwsh model/generate.ps1` (needs Rust; on Windows dot-source `rust/env.ps1` first), then rebuild the guest. `generate.ps1 -Check` fails if a generated file is out of date.
+The component still exports only `wasm-game-queue:core/guest-logic`, and the encoded bytes are the same as the earlier hand-written code, so recordings, saves and the static data packs are unchanged. After editing the WIT, run `pwsh model/generate.ps1` (needs Rust; on Windows dot-source `frontend/rust/env.ps1` first), then rebuild the guest. `generate.ps1 -Check` fails if a generated file is out of date.
 
 ## How the C# guest works
 
 - `logic/` implements `wasm-game-queue:core/guest-logic` with `BytecodeAlliance.Componentize.DotNet`. The generated WIT bindings call into `GuestLogicExportsImpl`; rules live in `FarmSimulation.cs` / `Commands.cs`.
-- The guest is a faithful port of the Rust TermFarm guest, including the SplitMix64/Xoshiro256** PRNG and domain-separated SHA-256 state hash. A test in `rust/crates/client/tests/` runs one command script against **both** guests and asserts the resulting farm views are identical.
+- The guest is a faithful port of the Rust TermFarm guest, including the SplitMix64/Xoshiro256** PRNG and domain-separated SHA-256 state hash. A test in `frontend/rust/crates/client/tests/` runs one command script against **both** guests and asserts the resulting farm views are identical.
 - NativeAOT-LLVM components import WASI. `build.ps1` plugs [`tools/wasi-deterministic-stub`](../../tools/wasi-deterministic-stub) into the component with `wac`, leaving a component whose only import is the type-only `wasm-game-queue:core/types` interface, which satisfies the sandbox's zero-ambient-authority rule.
 - The static data packs written by the C# packager are byte-for-byte identical to the packs written by the Rust packager in `termfarm`.
 
 Guest-side notes learned the hard way under NativeAOT-LLVM (wasi-wasm):
 
 - `uint.ToString()` / default interpolated-string number formatting does not terminate. Guest messages use the hand-written `MsgHandler` in `logic/Msg.cs`.
-- The first guest call initializes the managed runtime and needs far more fuel than a Rust guest, so the Rust client's `InitSession` profile sets `fuel_per_call = 200,000,000` (see `rust/crates/client/src/controller.rs`). The profile is part of the recorded queue, so server replays use the same budget.
+- The first guest call initializes the managed runtime and needs far more fuel than a Rust guest, so the Rust client's `InitSession` profile sets `fuel_per_call = 200,000,000` (see `frontend/rust/crates/client/src/controller.rs`). The profile is part of the recorded queue, so server replays use the same budget.
 - SHA-256 is implemented in-guest (`logic/Sha256.cs`) so no platform crypto provider is needed.
 
 ## Quick Start
@@ -61,7 +62,7 @@ Guest-side notes learned the hard way under NativeAOT-LLVM (wasi-wasm):
 ### Run the Rust ratatui terminal UI
 
 ```powershell
-cd examples/termfarm2/rust
+cd examples/termfarm2/frontend/rust
 . ./env.ps1        # Windows only: discovers MSVC/Windows SDK library paths if LIB is unset
 cargo run --release -p termfarm2-cli -- [options]
 ```
@@ -73,8 +74,8 @@ Keys: `F1-F4`/`Tab` tabs, `1/2/3` buy (`Shift` x5), `[`/`]` select seed, `P` pla
 ### Run the .NET Termina terminal UI (C# guest on the .NET runtime)
 
 ```powershell
-dotnet run --project examples/termfarm2/dotnet/src/TermFarm2.Cli/TermFarm2.Cli.csproj -- [options]
-dotnet test examples/termfarm2/dotnet/TermFarm2.slnx
+dotnet run --project examples/termfarm2/frontend/dotnet/src/TermFarm2.Cli/TermFarm2.Cli.csproj -- [options]
+dotnet test examples/termfarm2/frontend/dotnet/TermFarm2.slnx
 ```
 
 Same front-end as `termfarm/dotnet` (Termina TUI, same keys), but it hosts the C# `termfarm2` component on `runtimes/dotnet`. Its `InitSession` profile uses the same 200,000,000 fuel per call as the Rust client.
@@ -88,7 +89,7 @@ This mode is for debugging only: there are no fuel or memory limits, it always r
 ### Run the tests (Rust runtime executes the C# component)
 
 ```powershell
-cd examples/termfarm2/rust
+cd examples/termfarm2/frontend/rust
 . ./env.ps1
 cargo test
 ```

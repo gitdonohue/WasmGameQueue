@@ -1,0 +1,15 @@
+[package]
+name = "termfarm-client"
+version = "0.1.0"
+edition = "2024"
+description = "Thin game-data-free session controller connecting Rust front-ends to the WasmGameQueue runtime and the Rust-authored TermFarm WebAssembly component"
+
+[dependencies]
+wasm-game-queue-runtime = { path = "../../../../../../runtimes/rust/crates/runtime", default-features = false }
+web-time = "1"
+
+[features]
+# Runs the game logic in the native Wasmtime sandbox. Front-ends for other hosts (the browser)
+# disable it and pass their own sandbox to `SessionController::with_sandbox_factory`.
+default = ["wasmtime"]
+wasmtime = ["wasm-game-queue-runtime/wasmtime"]

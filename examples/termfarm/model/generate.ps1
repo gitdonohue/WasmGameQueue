@@ -18,15 +18,15 @@ function Invoke-Generator([string[]]$arguments) {
 # Rust guest, Rust client and .NET client.
 Invoke-Generator @(
     "--rust-guest", (Join-Path $root "gamelogic/logic/src/model.generated.rs"),
-    "--rust", (Join-Path $root "rust/crates/client/src/model.generated.rs"),
+    "--rust", (Join-Path $root "frontend/rust/crates/client/src/model.generated.rs"),
     "--rust-protocol", "wasm_game_queue_runtime::protocol",
     "--csharp-host", (Join-Path $PSScriptRoot "TermFarm.Model.generated.cs"),
     "--host-namespace", "TermFarm.Model"
 )
 
-# C++ client of the C++20 runtime (examples/termfarm/cpp).
+# C++ client of the C++20 runtime (examples/termfarm/frontend/cpp).
 Invoke-Generator @(
-    "--cpp", (Join-Path $root "cpp/src/model.generated.hpp"),
+    "--cpp", (Join-Path $root "frontend/cpp/src/model.generated.hpp"),
     "--cpp-namespace", "termfarm::model"
 )
 
