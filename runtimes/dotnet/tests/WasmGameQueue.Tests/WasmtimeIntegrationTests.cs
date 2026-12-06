@@ -183,7 +183,7 @@ public sealed class WasmtimeIntegrationTests
     /// Builds a genuine WebAssembly Component in Component WAT implementing the complete
     /// <c>wasm-game-queue:core/guest-logic@0.1.0</c> Canonical ABI interface!
     /// </summary>
-    private static string BuildRealGuestComponentWat() => """
+    internal static string BuildRealGuestComponentWat() => """
         (component
           (component $iface
             (core module $m

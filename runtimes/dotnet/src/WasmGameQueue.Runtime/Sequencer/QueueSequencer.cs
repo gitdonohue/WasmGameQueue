@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using WasmGameQueue.Protocol;
 using WasmGameQueue.Runtime.Artifacts;
 using WasmGameQueue.Runtime.Sandbox;
@@ -68,6 +69,167 @@ public sealed class QueueSequencer : IDisposable
         _artifactStore = artifactStore;
         _sandboxFactory = sandboxFactory;
         _options = options ?? QueueSequencerOptions.Default;
+    }
+
+    /// <summary>
+    /// Computes the guest's current state digest without processing a command (<c>null</c> unless Active).
+    /// Clients use it for the claimed state digest of a <see cref="SegmentUpload"/>.
+    /// </summary>
+    public Sha256Digest? ComputeCurrentStateDigest()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (State != SequencerState.Active)
+        {
+            return null;
+        }
+        try
+        {
+            return _activeInstance!.ComputeStateHash();
+        }
+        catch (ComponentTrapException)
+        {
+            State = SequencerState.Faulted;
+            DisposeActiveInstance();
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Captures the session as a <c>WGQS</c> snapshot without processing a command, so the rolling
+    /// transcript is untouched. <see cref="SnapshotEnvelope.Sequence"/> is the next expected command
+    /// sequence and the transcript covers every command before it. Validation servers store these
+    /// checkpoints and resume later segments from them with <see cref="TryResumeFromSnapshot"/>.
+    /// </summary>
+    public bool TryCaptureSnapshot(
+        [NotNullWhen(true)] out SnapshotEnvelope? snapshot,
+        [NotNullWhen(false)] out LifecycleFailure? failure)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        snapshot = null;
+        if (State != SequencerState.Active)
+        {
+            failure = new LifecycleFailure("InvalidLifecycleState", $"TryCaptureSnapshot requires Active state, found {State}.");
+            return false;
+        }
+
+        GuestResult<GuestStateSnapshot, LifecycleFailure> exportRes;
+        try
+        {
+            exportRes = _activeInstance!.ExportState(CurrentTick);
+        }
+        catch (ComponentTrapException trap)
+        {
+            State = SequencerState.Faulted;
+            DisposeActiveInstance();
+            failure = new LifecycleFailure("GuestTrapped", trap.Message);
+            return false;
+        }
+        if (!exportRes.IsOk)
+        {
+            failure = exportRes.ErrValue!;
+            return false;
+        }
+
+        GuestStateSnapshot guestSnap = exportRes.OkValue;
+        if (!guestSnap.Schedule.TryResolveTargetTick(CurrentTick, out ulong? exportedNextTick) ||
+            exportedNextTick != NextEventTick)
+        {
+            failure = new LifecycleFailure("SnapshotScheduleMismatch", "Exported snapshot schedule did not match active NextEventTick.");
+            return false;
+        }
+
+        IReadOnlyList<StaticDataBindingEntry> manifest = GetCompactedStaticDataManifest();
+        Sha256Digest digest = CanonicalHasher.ComputeSnapshotDigest(
+            SessionId!,
+            ExpectedSequence,
+            CurrentTick,
+            NextEventTick,
+            ExecutionProfile,
+            RollingTranscriptDigest,
+            ActiveLogicDigest!.Value,
+            ActiveComponentDescriptor!.LogicVersion,
+            manifest,
+            guestSnap);
+        snapshot = new SnapshotEnvelope(
+            SessionId!,
+            ExpectedSequence,
+            CurrentTick,
+            NextEventTick,
+            ExecutionProfile,
+            RollingTranscriptDigest,
+            ActiveLogicDigest.Value,
+            ActiveComponentDescriptor.LogicVersion,
+            manifest,
+            guestSnap,
+            digest);
+        failure = null;
+        return true;
+    }
+
+    /// <summary>
+    /// Resumes an Unbound sequencer from a checkpoint made by <see cref="TryCaptureSnapshot"/> without
+    /// processing a command: the next expected sequence, tick and rolling transcript continue exactly
+    /// where the checkpoint left off.
+    /// </summary>
+    public bool TryResumeFromSnapshot(
+        SnapshotEnvelope snapshot,
+        out Sha256Digest stateDigest,
+        [NotNullWhen(false)] out LifecycleFailure? failure)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        stateDigest = default;
+        if (State != SequencerState.Unbound)
+        {
+            failure = new LifecycleFailure("InvalidLifecycleState", $"TryResumeFromSnapshot requires Unbound state, found {State}.");
+            return false;
+        }
+
+        Sha256Digest recomputed = CanonicalHasher.ComputeSnapshotDigest(
+            snapshot.SessionId,
+            snapshot.Sequence,
+            snapshot.LogicalTick,
+            snapshot.NextEventTick,
+            snapshot.ExecutionProfile,
+            snapshot.RollingTranscriptDigest,
+            snapshot.LogicDigest,
+            snapshot.LogicVersion,
+            snapshot.StaticDataManifest,
+            snapshot.GuestSnapshot);
+        if (recomputed != snapshot.SnapshotDigest)
+        {
+            failure = new LifecycleFailure("SnapshotDigestMismatch", $"Snapshot header digest {snapshot.SnapshotDigest}, computed {recomputed}.");
+            return false;
+        }
+
+        IGameComponentInstance? instance;
+        ComponentDescriptor? descriptor;
+        try
+        {
+            if (!TryInstantiateFromSnapshot(snapshot, out instance, out descriptor, out stateDigest, out failure))
+            {
+                _staticDataByNamespace.Clear();
+                return false;
+            }
+        }
+        catch (ComponentTrapException trap)
+        {
+            _staticDataByNamespace.Clear();
+            failure = new LifecycleFailure("GuestTrapped", trap.Message);
+            return false;
+        }
+
+        _activeInstance = instance;
+        SessionId = snapshot.SessionId;
+        ExecutionProfile = snapshot.ExecutionProfile;
+        ActiveLogicDigest = snapshot.LogicDigest;
+        ActiveComponentDescriptor = descriptor;
+        CurrentTick = snapshot.LogicalTick;
+        NextEventTick = snapshot.NextEventTick;
+        RollingTranscriptDigest = snapshot.RollingTranscriptDigest;
+        ExpectedSequence = snapshot.Sequence;
+        State = SequencerState.Active;
+        return true;
     }
 
     public IReadOnlyList<StaticDataBindingEntry> GetCompactedStaticDataManifest()
@@ -969,87 +1131,14 @@ public sealed class QueueSequencer : IDisposable
                     $"RestoreSnapshot tick {envelope.LogicalTick} precedes snapshot tick {snap.LogicalTick}."));
         }
 
-        if (!_artifactStore.TryResolveLogicComponent(
-                snap.LogicDigest,
-                out ReadOnlyMemory<byte> wasmBytes,
-                out LifecycleFailure? logicErr))
+        if (!TryInstantiateFromSnapshot(snap, out IGameComponentInstance? instance, out ComponentDescriptor? descriptor, out Sha256Digest restoredHash, out LifecycleFailure? restoreErr))
         {
-            return FaultLifecycle(envelope, scheduledSteps, logicErr!);
+            return FaultLifecycle(envelope, scheduledSteps, restoreErr!);
         }
 
-        GuestResult<IGameComponentInstance, LifecycleFailure> created =
-            _sandboxFactory.CreateInstance(wasmBytes.Span, snap.ExecutionProfile);
-        if (!created.IsOk)
-        {
-            return FaultLifecycle(envelope, scheduledSteps, created.ErrValue);
-        }
-
-        IGameComponentInstance instance = created.OkValue;
         try
         {
-            ComponentDescriptor descriptor = instance.Describe();
-            var restoreClock = new LogicalClock(snap.LogicalTick, snap.Sequence);
-
-            _staticDataByNamespace.Clear();
-            foreach (StaticDataBindingEntry entry in snap.StaticDataManifest)
-            {
-                if (!_artifactStore.TryResolveStaticData(
-                        entry.ContentDigest,
-                        out StructuredValue dataPayload,
-                        out LifecycleFailure? dataErr))
-                {
-                    instance.Dispose();
-                    return FaultLifecycle(envelope, scheduledSteps, dataErr!);
-                }
-
-                var pack = new StaticDataPack(
-                    entry.Namespace,
-                    entry.SchemaVersion,
-                    entry.ContentDigest,
-                    entry.Mode,
-                    dataPayload);
-
-                GuestResult<EventSchedule, LifecycleFailure> applyRes = instance.ApplyStaticData(restoreClock, pack);
-                if (!applyRes.IsOk)
-                {
-                    instance.Dispose();
-                    return FaultLifecycle(envelope, scheduledSteps, applyRes.ErrValue);
-                }
-
-                RecordStaticDataBinding(entry);
-            }
-
-            GuestResult<EventSchedule, LifecycleFailure> importRes = instance.ImportState(snap.GuestSnapshot);
-            if (!importRes.IsOk)
-            {
-                instance.Dispose();
-                return FaultLifecycle(envelope, scheduledSteps, importRes.ErrValue);
-            }
-
-            if (!importRes.OkValue.TryResolveTargetTick(snap.LogicalTick, out ulong? importedNextTick) ||
-                importedNextTick != snap.NextEventTick)
-            {
-                instance.Dispose();
-                return FaultLifecycle(
-                    envelope,
-                    scheduledSteps,
-                    new LifecycleFailure(
-                        "SnapshotScheduleMismatch",
-                        "Imported guest schedule did not match snapshot header NextEventTick."));
-            }
-
-            Sha256Digest restoredHash = instance.ComputeStateHash();
-            if (restoredHash != snap.GuestSnapshot.StateDigest)
-            {
-                instance.Dispose();
-                return FaultLifecycle(
-                    envelope,
-                    scheduledSteps,
-                    new LifecycleFailure(
-                        "RestoredStateHashMismatch",
-                        $"Expected state digest {snap.GuestSnapshot.StateDigest}, computed {restoredHash}."));
-            }
-
+            ulong? importedNextTick = snap.NextEventTick;
             _activeInstance = instance;
             SessionId = snap.SessionId;
             ExecutionProfile = snap.ExecutionProfile;
@@ -1087,6 +1176,105 @@ public sealed class QueueSequencer : IDisposable
         catch
         {
             instance.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Instantiates the snapshot's logic, rebinds its static data manifest and imports the guest state,
+    /// checking the schedule and state digest against the snapshot header. Rebinds the static data
+    /// namespaces; the caller commits the rest of the sequencer state. Guest traps propagate.
+    /// </summary>
+    private bool TryInstantiateFromSnapshot(
+        SnapshotEnvelope snap,
+        [NotNullWhen(true)] out IGameComponentInstance? instance,
+        [NotNullWhen(true)] out ComponentDescriptor? descriptor,
+        out Sha256Digest stateDigest,
+        [NotNullWhen(false)] out LifecycleFailure? failure)
+    {
+        instance = null;
+        descriptor = null;
+        stateDigest = default;
+
+        if (!_artifactStore.TryResolveLogicComponent(snap.LogicDigest, out ReadOnlyMemory<byte> wasmBytes, out LifecycleFailure? logicErr))
+        {
+            failure = logicErr!;
+            return false;
+        }
+
+        GuestResult<IGameComponentInstance, LifecycleFailure> created =
+            _sandboxFactory.CreateInstance(wasmBytes.Span, snap.ExecutionProfile);
+        if (!created.IsOk)
+        {
+            failure = created.ErrValue;
+            return false;
+        }
+
+        IGameComponentInstance candidate = created.OkValue;
+        try
+        {
+            ComponentDescriptor described = candidate.Describe();
+            var restoreClock = new LogicalClock(snap.LogicalTick, snap.Sequence);
+
+            _staticDataByNamespace.Clear();
+            foreach (StaticDataBindingEntry entry in snap.StaticDataManifest)
+            {
+                if (!_artifactStore.TryResolveStaticData(entry.ContentDigest, out StructuredValue dataPayload, out LifecycleFailure? dataErr))
+                {
+                    candidate.Dispose();
+                    failure = dataErr!;
+                    return false;
+                }
+
+                var pack = new StaticDataPack(entry.Namespace, entry.SchemaVersion, entry.ContentDigest, entry.Mode, dataPayload);
+                GuestResult<EventSchedule, LifecycleFailure> applyRes = candidate.ApplyStaticData(restoreClock, pack);
+                if (!applyRes.IsOk)
+                {
+                    candidate.Dispose();
+                    failure = applyRes.ErrValue;
+                    return false;
+                }
+
+                RecordStaticDataBinding(entry);
+            }
+
+            GuestResult<EventSchedule, LifecycleFailure> importRes = candidate.ImportState(snap.GuestSnapshot);
+            if (!importRes.IsOk)
+            {
+                candidate.Dispose();
+                failure = importRes.ErrValue;
+                return false;
+            }
+
+            if (!importRes.OkValue.TryResolveTargetTick(snap.LogicalTick, out ulong? importedNextTick) ||
+                importedNextTick != snap.NextEventTick)
+            {
+                candidate.Dispose();
+                failure = new LifecycleFailure(
+                    "SnapshotScheduleMismatch",
+                    "Imported guest schedule did not match snapshot header NextEventTick.");
+                return false;
+            }
+
+            Sha256Digest restoredHash = candidate.ComputeStateHash();
+            if (restoredHash != snap.GuestSnapshot.StateDigest)
+            {
+                candidate.Dispose();
+                failure = new LifecycleFailure(
+                    "RestoredStateHashMismatch",
+                    $"Expected state digest {snap.GuestSnapshot.StateDigest}, computed {restoredHash}.");
+                return false;
+            }
+
+            instance = candidate;
+            descriptor = described;
+            stateDigest = restoredHash;
+            failure = null;
+            return true;
+        }
+        catch
+        {
+            candidate.Dispose();
             throw;
         }
     }

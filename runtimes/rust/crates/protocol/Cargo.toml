@@ -5,5 +5,6 @@ edition = "2024"
 description = "Canonical wire codecs (WGQI/WGQO/WGQS/WGQV), structured-value arena validator, and domain-separated SHA-256 hasher for WasmGameQueue"
 
 [dependencies]
+hmac = "0.12"
 sha2 = "0.10"
 thiserror = "2"

@@ -3,17 +3,19 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 use wasm_game_queue_protocol::{
-    BundledArtifact, BundledArtifactKind, CanonicalHasher, DataLoadMode, LifecycleFailure,
-    QueueCommandPayload, SemVer, Sha256Digest, SnapshotEnvelope, StaticDataPack, StructuredValue,
-    WireCodec, WireFormatError,
+    BundledArtifact, BundledArtifactKind, CanonicalHasher, CatalogSignature, DataLoadMode,
+    HmacKeyRing, LifecycleFailure, QueueCommandPayload, SemVer, Sha256Digest, SignatureError,
+    SnapshotEnvelope, StaticDataPack, StructuredValue, WireCodec, WireFormatError,
 };
 
 /// Content-addressed artifact resolver and catalog policy verifier for WASM logic components,
 /// static data packs, and checkpoint snapshots.
 pub trait ArtifactStore {
     fn resolve_logic_component(&self, digest: Sha256Digest) -> Result<Vec<u8>, LifecycleFailure>;
-    fn resolve_static_data(&self, digest: Sha256Digest)
-        -> Result<StructuredValue, LifecycleFailure>;
+    fn resolve_static_data(
+        &self,
+        digest: Sha256Digest,
+    ) -> Result<StructuredValue, LifecycleFailure>;
     fn resolve_snapshot(&self, digest: Sha256Digest) -> Result<SnapshotEnvelope, LifecycleFailure>;
     fn store_snapshot(&mut self, snapshot: SnapshotEnvelope) -> Result<(), String>;
 }
@@ -89,14 +91,17 @@ impl ContentAddressedArtifactStore {
                             artifact.digest
                         )));
                     }
-                    self.components.insert(actual, artifact.payload_bytes.clone());
+                    self.components
+                        .insert(actual, artifact.payload_bytes.clone());
                     if mark_trusted {
                         self.trusted_catalog.insert(actual);
                     }
                 }
                 BundledArtifactKind::StaticDataValue => {
-                    let val =
-                        WireCodec::decode_structured_value_payload(&artifact.payload_bytes, 65_536)?;
+                    let val = WireCodec::decode_structured_value_payload(
+                        &artifact.payload_bytes,
+                        65_536,
+                    )?;
                     let actual = CanonicalHasher::hash_structured_value(&val);
                     if actual != artifact.digest {
                         return Err(WireFormatError(format!(
@@ -202,6 +207,8 @@ pub enum CatalogError {
     Wire(#[from] WireFormatError),
     #[error("{0}")]
     InvalidData(String),
+    #[error("Catalog signature rejected: {0}")]
+    Signature(#[from] SignatureError),
 }
 
 /// Verified WebAssembly logic component artifact loaded from an `ArtifactCatalog`.
@@ -228,7 +235,10 @@ pub struct CatalogStaticDataPack {
 
 impl CatalogStaticDataPack {
     pub fn metadata_or<'a>(&'a self, key: &str, fallback: &'a str) -> &'a str {
-        self.metadata.get(key).map(|s| s.as_str()).unwrap_or(fallback)
+        self.metadata
+            .get(key)
+            .map(|s| s.as_str())
+            .unwrap_or(fallback)
     }
 
     pub fn to_load_command(&self) -> QueueCommandPayload {
@@ -268,10 +278,80 @@ pub struct ArtifactCatalog {
 
 impl ArtifactCatalog {
     pub const DEFAULT_MANIFEST_FILE: &'static str = "catalog.json";
+    /// Suffix of the detached signature next to a manifest (catalog.json.sig).
+    pub const SIGNATURE_SUFFIX: &'static str = ".sig";
 
-    pub fn load_from_directory(
+    /// Signs the exact bytes of a catalog manifest; write the result to
+    /// <manifest> + [Self::SIGNATURE_SUFFIX].
+    pub fn sign_manifest(
+        keys: &HmacKeyRing,
+        manifest_bytes: &[u8],
+        issued_at_unix_ms: u64,
+    ) -> Result<Vec<u8>, CatalogError> {
+        let root: serde_json::Value = serde_json::from_slice(manifest_bytes)?;
+        let game_id = root.get("gameId").and_then(|v| v.as_str()).ok_or_else(|| {
+            CatalogError::InvalidData("Catalog manifest missing 'gameId'.".into())
+        })?;
+        Ok(keys.sign_catalog(&CatalogSignature::for_manifest(
+            game_id,
+            manifest_bytes,
+            issued_at_unix_ms,
+        )))
+    }
+
+    /// Like [Self::load], but first checks the manifest against its HMAC signature
+    /// (<manifest_file>.sig), so only catalogs published by a holder of the key are trusted.
+    pub fn load_signed<F>(
+        mut fetch_bytes: F,
+        manifest_file: &str,
+        max_arena_nodes: u32,
+        keys: &HmacKeyRing,
+    ) -> Result<Self, CatalogError>
+    where
+        F: FnMut(&str) -> Result<Vec<u8>, CatalogError>,
+    {
+        let manifest_bytes = fetch_bytes(manifest_file)?;
+        let signature_record = fetch_bytes(&format!("{manifest_file}{}", Self::SIGNATURE_SUFFIX))?;
+        let signature = keys.verify_catalog(&signature_record)?;
+        if signature.manifest_digest != Sha256Digest::compute(&manifest_bytes) {
+            return Err(CatalogError::InvalidData(format!(
+                "Catalog manifest '{manifest_file}' does not match its signature."
+            )));
+        }
+        let catalog = Self::load(
+            |path| {
+                if path == manifest_file {
+                    Ok(manifest_bytes.clone())
+                } else {
+                    fetch_bytes(path)
+                }
+            },
+            manifest_file,
+            max_arena_nodes,
+        )?;
+        if catalog.game_id != signature.game_id {
+            return Err(CatalogError::InvalidData(format!(
+                "Catalog game id '{}' does not match its signature ('{}').",
+                catalog.game_id, signature.game_id
+            )));
+        }
+        Ok(catalog)
+    }
+
+    pub fn load_from_directory_signed(
         artifacts_dir: impl AsRef<Path>,
+        keys: &HmacKeyRing,
     ) -> Result<Self, CatalogError> {
+        let root = fs::canonicalize(artifacts_dir.as_ref())?;
+        Self::load_signed(
+            |rel_path| read_safe_relative_file(&root, rel_path),
+            Self::DEFAULT_MANIFEST_FILE,
+            65_536,
+            keys,
+        )
+    }
+
+    pub fn load_from_directory(artifacts_dir: impl AsRef<Path>) -> Result<Self, CatalogError> {
         Self::load_from_directory_with_manifest(artifacts_dir, Self::DEFAULT_MANIFEST_FILE, 65_536)
     }
 
@@ -305,18 +385,21 @@ impl ArtifactCatalog {
     {
         let manifest_bytes = fetch_bytes(manifest_file)?;
         let root: serde_json::Value = serde_json::from_slice(&manifest_bytes)?;
-        let obj = root
-            .as_object()
-            .ok_or_else(|| CatalogError::InvalidData("Catalog manifest root must be a JSON object.".into()))?;
+        let obj = root.as_object().ok_or_else(|| {
+            CatalogError::InvalidData("Catalog manifest root must be a JSON object.".into())
+        })?;
 
         let game_id = require_str(obj, "gameId", "catalog manifest")?;
 
         let logic_obj = obj
             .get("logic")
             .and_then(|v| v.as_object())
-            .ok_or_else(|| CatalogError::InvalidData("Catalog manifest missing 'logic' object.".into()))?;
+            .ok_or_else(|| {
+                CatalogError::InvalidData("Catalog manifest missing 'logic' object.".into())
+            })?;
         let logic_file = require_str(logic_obj, "file", "logic")?;
-        let expected_logic_digest = parse_digest(&require_str(logic_obj, "sha256", "logic")?, "logic.sha256")?;
+        let expected_logic_digest =
+            parse_digest(&require_str(logic_obj, "sha256", "logic")?, "logic.sha256")?;
         let wasm_bytes = fetch_bytes(&logic_file)?;
         let actual_logic_digest = CanonicalHasher::hash_wasm_bytes(&wasm_bytes);
         if actual_logic_digest != expected_logic_digest {
@@ -332,12 +415,16 @@ impl ArtifactCatalog {
         };
 
         let bootstrap_packs = match obj.get("bootstrapPacks") {
-            Some(val) => parse_pack_array(val, "bootstrapPacks", &mut fetch_bytes, max_arena_nodes)?,
+            Some(val) => {
+                parse_pack_array(val, "bootstrapPacks", &mut fetch_bytes, max_arena_nodes)?
+            }
             None => Vec::new(),
         };
 
         let live_ops_overlays = match obj.get("liveOpsOverlays") {
-            Some(val) => parse_pack_array(val, "liveOpsOverlays", &mut fetch_bytes, max_arena_nodes)?,
+            Some(val) => {
+                parse_pack_array(val, "liveOpsOverlays", &mut fetch_bytes, max_arena_nodes)?
+            }
             None => Vec::new(),
         };
 
@@ -417,7 +504,9 @@ impl ArtifactCatalog {
     }
 
     pub fn find_pack_by_digest(&self, digest: Sha256Digest) -> Option<&CatalogStaticDataPack> {
-        self.packs_by_digest.get(&digest).map(|&i| &self.all_packs[i])
+        self.packs_by_digest
+            .get(&digest)
+            .map(|&i| &self.all_packs[i])
     }
 
     pub fn find_overlay_by_digest(&self, digest: Sha256Digest) -> Option<&CatalogStaticDataPack> {
@@ -481,7 +570,9 @@ where
     F: FnMut(&str) -> Result<Vec<u8>, CatalogError>,
 {
     let arr = val.as_array().ok_or_else(|| {
-        CatalogError::InvalidData(format!("Catalog section '{section_name}' must be a JSON array."))
+        CatalogError::InvalidData(format!(
+            "Catalog section '{section_name}' must be a JSON array."
+        ))
     })?;
 
     let reserved = [

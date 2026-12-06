@@ -19,6 +19,27 @@ pub enum SequencerState {
     Faulted = 3,
 }
 
+enum RestoreError {
+    Lifecycle(LifecycleFailure),
+    Trap(ComponentTrapError),
+}
+
+impl From<LifecycleFailure> for RestoreError {
+    fn from(f: LifecycleFailure) -> Self {
+        RestoreError::Lifecycle(f)
+    }
+}
+
+impl From<ComponentTrapError> for RestoreError {
+    fn from(t: ComponentTrapError) -> Self {
+        RestoreError::Trap(t)
+    }
+}
+
+fn trap_failure(t: ComponentTrapError) -> LifecycleFailure {
+    LifecycleFailure::new("GuestTrapped", t.to_string())
+}
+
 #[derive(Clone, Debug)]
 pub struct QueueSequencerOptions {
     pub emit_state_hash_every_command: bool,
@@ -119,6 +140,153 @@ impl<S: ArtifactStore, F: GameComponentSandboxFactory> QueueSequencer<S, F> {
         out
     }
 
+    // --- Host checkpoints (outside the command stream) ---
+
+    /// Computes the guest's current state digest without processing a command (`None` unless
+    /// Active). Clients use it for the `claimed_state_digest` of a segment upload.
+    pub fn current_state_digest(&mut self) -> Option<Sha256Digest> {
+        if self.state != SequencerState::Active {
+            return None;
+        }
+        match self.active_instance.as_mut()?.compute_state_hash() {
+            Ok(d) => Some(d),
+            Err(_) => {
+                self.state = SequencerState::Faulted;
+                self.active_instance = None;
+                None
+            }
+        }
+    }
+
+    /// Captures the session as a `WGQS` snapshot without processing a command, so the rolling
+    /// transcript is untouched. `sequence` is the next expected command sequence and the
+    /// transcript covers every command before it. Validation servers store these checkpoints
+    /// and resume later segments from them with [`Self::resume_from_snapshot`].
+    pub fn capture_snapshot(&mut self) -> Result<SnapshotEnvelope, LifecycleFailure> {
+        if self.state != SequencerState::Active {
+            return Err(LifecycleFailure::new(
+                "InvalidLifecycleState",
+                format!(
+                    "capture_snapshot requires Active state, found {:?}.",
+                    self.state
+                ),
+            ));
+        }
+        let tick = self.current_tick;
+        let guest_snapshot = match self.active_instance.as_mut().unwrap().export_state(tick) {
+            Ok(Ok(s)) => s,
+            Ok(Err(fail)) => return Err(fail),
+            Err(t) => {
+                self.state = SequencerState::Faulted;
+                self.active_instance = None;
+                return Err(trap_failure(t));
+            }
+        };
+        if guest_snapshot.schedule.try_resolve_target_tick(tick) != Some(self.next_event_tick) {
+            return Err(LifecycleFailure::new(
+                "SnapshotScheduleMismatch",
+                "Exported snapshot schedule did not match active NextEventTick.",
+            ));
+        }
+
+        let session_id = self.session_id.clone().unwrap_or_default();
+        let logic_digest = self.active_logic_digest.unwrap();
+        let logic_version = self
+            .active_component_descriptor
+            .as_ref()
+            .unwrap()
+            .logic_version;
+        let manifest = self.compacted_static_data_manifest();
+        let snapshot_digest = CanonicalHasher::compute_snapshot_digest(
+            &session_id,
+            self.expected_sequence,
+            tick,
+            self.next_event_tick,
+            &self.execution_profile,
+            self.rolling_transcript_digest,
+            logic_digest,
+            logic_version,
+            &manifest,
+            &guest_snapshot,
+        );
+        Ok(SnapshotEnvelope {
+            session_id,
+            sequence: self.expected_sequence,
+            logical_tick: tick,
+            next_event_tick: self.next_event_tick,
+            execution_profile: self.execution_profile.clone(),
+            rolling_transcript_digest: self.rolling_transcript_digest,
+            logic_digest,
+            logic_version,
+            static_data_manifest: manifest,
+            guest_snapshot,
+            snapshot_digest,
+        })
+    }
+
+    /// Resumes an `Unbound` sequencer from a checkpoint made by [`Self::capture_snapshot`]
+    /// without processing a command: the next expected sequence, tick and rolling transcript
+    /// continue exactly where the checkpoint left off. Returns the restored state digest.
+    pub fn resume_from_snapshot(
+        &mut self,
+        snapshot: &SnapshotEnvelope,
+    ) -> Result<Sha256Digest, LifecycleFailure> {
+        if self.state != SequencerState::Unbound {
+            return Err(LifecycleFailure::new(
+                "InvalidLifecycleState",
+                format!(
+                    "resume_from_snapshot requires Unbound state, found {:?}.",
+                    self.state
+                ),
+            ));
+        }
+        let recomputed = CanonicalHasher::compute_snapshot_digest(
+            &snapshot.session_id,
+            snapshot.sequence,
+            snapshot.logical_tick,
+            snapshot.next_event_tick,
+            &snapshot.execution_profile,
+            snapshot.rolling_transcript_digest,
+            snapshot.logic_digest,
+            snapshot.logic_version,
+            &snapshot.static_data_manifest,
+            &snapshot.guest_snapshot,
+        );
+        if recomputed != snapshot.snapshot_digest {
+            return Err(LifecycleFailure::new(
+                "SnapshotDigestMismatch",
+                format!(
+                    "Snapshot header digest {}, computed {recomputed}.",
+                    snapshot.snapshot_digest
+                ),
+            ));
+        }
+
+        let (instance, descriptor, state_digest) = match self.instantiate_from_snapshot(snapshot) {
+            Ok(restored) => restored,
+            Err(RestoreError::Lifecycle(fail)) => {
+                self.static_data_by_namespace.clear();
+                return Err(fail);
+            }
+            Err(RestoreError::Trap(t)) => {
+                self.static_data_by_namespace.clear();
+                return Err(trap_failure(t));
+            }
+        };
+
+        self.active_instance = Some(instance);
+        self.session_id = Some(snapshot.session_id.clone());
+        self.execution_profile = snapshot.execution_profile.clone();
+        self.active_logic_digest = Some(snapshot.logic_digest);
+        self.active_component_descriptor = Some(descriptor);
+        self.current_tick = snapshot.logical_tick;
+        self.next_event_tick = snapshot.next_event_tick;
+        self.rolling_transcript_digest = snapshot.rolling_transcript_digest;
+        self.expected_sequence = snapshot.sequence;
+        self.state = SequencerState::Active;
+        Ok(state_digest)
+    }
+
     // --- Host-facing Active Static Data Namespace Lookup API (read-only, zero WASM calls) ---
 
     pub fn active_static_data_namespaces(&self) -> Vec<String> {
@@ -160,7 +328,10 @@ impl<S: ArtifactStore, F: GameComponentSandboxFactory> QueueSequencer<S, F> {
         Some(resolved)
     }
 
-    pub fn static_data_packs(&self, namespace: &str) -> Result<Vec<StaticDataPack>, LifecycleFailure> {
+    pub fn static_data_packs(
+        &self,
+        namespace: &str,
+    ) -> Result<Vec<StaticDataPack>, LifecycleFailure> {
         let Some(chain) = self.static_data_by_namespace.get(namespace) else {
             return Ok(Vec::new());
         };
@@ -224,7 +395,10 @@ impl<S: ArtifactStore, F: GameComponentSandboxFactory> QueueSequencer<S, F> {
         }
 
         let is_unbound_restore = self.state == SequencerState::Unbound
-            && matches!(envelope.command, QueueCommandPayload::RestoreSnapshot { .. });
+            && matches!(
+                envelope.command,
+                QueueCommandPayload::RestoreSnapshot { .. }
+            );
 
         if !is_unbound_restore && envelope.sequence != self.expected_sequence {
             self.state = SequencerState::Faulted;
@@ -510,7 +684,10 @@ impl<S: ArtifactStore, F: GameComponentSandboxFactory> QueueSequencer<S, F> {
                 scheduled_steps,
                 LifecycleFailure::new(
                     "InvalidLifecycleState",
-                    format!("InitSession requires Unbound state, found {:?}.", self.state),
+                    format!(
+                        "InitSession requires Unbound state, found {:?}.",
+                        self.state
+                    ),
                 ),
             );
         }
@@ -549,7 +726,10 @@ impl<S: ArtifactStore, F: GameComponentSandboxFactory> QueueSequencer<S, F> {
                 scheduled_steps,
                 LifecycleFailure::new(
                     "InvalidLifecycleState",
-                    format!("LoadLogic requires Bootstrap state, found {:?}.", self.state),
+                    format!(
+                        "LoadLogic requires Bootstrap state, found {:?}.",
+                        self.state
+                    ),
                 ),
             ));
         }
@@ -629,7 +809,10 @@ impl<S: ArtifactStore, F: GameComponentSandboxFactory> QueueSequencer<S, F> {
                 scheduled_steps,
                 LifecycleFailure::new(
                     "InvalidLifecycleState",
-                    format!("LoadStaticData requires Active state, found {:?}.", self.state),
+                    format!(
+                        "LoadStaticData requires Active state, found {:?}.",
+                        self.state
+                    ),
                 ),
             ));
         }
@@ -775,7 +958,10 @@ impl<S: ArtifactStore, F: GameComponentSandboxFactory> QueueSequencer<S, F> {
                 scheduled_steps,
                 LifecycleFailure::new(
                     "InvalidLifecycleState",
-                    format!("DomainCommand requires Active state, found {:?}.", self.state),
+                    format!(
+                        "DomainCommand requires Active state, found {:?}.",
+                        self.state
+                    ),
                 ),
             ));
         }
@@ -854,7 +1040,10 @@ impl<S: ArtifactStore, F: GameComponentSandboxFactory> QueueSequencer<S, F> {
                 scheduled_steps,
                 LifecycleFailure::new(
                     "InvalidLifecycleState",
-                    format!("AdvanceClock requires Active state, found {:?}.", self.state),
+                    format!(
+                        "AdvanceClock requires Active state, found {:?}.",
+                        self.state
+                    ),
                 ),
             ));
         }
@@ -895,12 +1084,18 @@ impl<S: ArtifactStore, F: GameComponentSandboxFactory> QueueSequencer<S, F> {
                 scheduled_steps,
                 LifecycleFailure::new(
                     "InvalidLifecycleState",
-                    format!("UpgradeLogic requires Active state, found {:?}.", self.state),
+                    format!(
+                        "UpgradeLogic requires Active state, found {:?}.",
+                        self.state
+                    ),
                 ),
             ));
         }
 
-        let target_wasm = match self.artifact_store.resolve_logic_component(target_logic_digest) {
+        let target_wasm = match self
+            .artifact_store
+            .resolve_logic_component(target_logic_digest)
+        {
             Ok(b) => b,
             Err(fail) => return self.handle_upgrade_failure(envelope, scheduled_steps, fail),
         };
@@ -1052,7 +1247,10 @@ impl<S: ArtifactStore, F: GameComponentSandboxFactory> QueueSequencer<S, F> {
                 scheduled_steps,
                 LifecycleFailure::new(
                     "InvalidLifecycleState",
-                    format!("CreateSnapshot requires Active state, found {:?}.", self.state),
+                    format!(
+                        "CreateSnapshot requires Active state, found {:?}.",
+                        self.state
+                    ),
                 ),
             ));
         }
@@ -1180,83 +1378,14 @@ impl<S: ArtifactStore, F: GameComponentSandboxFactory> QueueSequencer<S, F> {
             ));
         }
 
-        let wasm_bytes = match self.artifact_store.resolve_logic_component(snap.logic_digest) {
-            Ok(b) => b,
-            Err(fail) => return Ok(self.fault_lifecycle(envelope, scheduled_steps, fail)),
-        };
-
-        let mut instance = match self
-            .sandbox_factory
-            .create_instance(&wasm_bytes, &snap.execution_profile)
+        let (instance, descriptor, mut restored_hash) = match self.instantiate_from_snapshot(&snap)
         {
-            Ok(inst) => inst,
-            Err(fail) => return Ok(self.fault_lifecycle(envelope, scheduled_steps, fail)),
-        };
-
-        let descriptor = match instance.describe() {
-            Ok(d) => d,
-            Err(t) => return Err((t, scheduled_steps)),
-        };
-        let restore_clock = LogicalClock::new(snap.logical_tick, snap.sequence);
-
-        self.static_data_by_namespace.clear();
-        for entry in &snap.static_data_manifest {
-            let data_payload = match self.artifact_store.resolve_static_data(entry.content_digest) {
-                Ok(p) => p,
-                Err(fail) => return Ok(self.fault_lifecycle(envelope, scheduled_steps, fail)),
-            };
-            let pack = StaticDataPack {
-                namespace: entry.namespace.clone(),
-                schema_version: entry.schema_version,
-                content_digest: entry.content_digest,
-                mode: entry.mode,
-                payload: data_payload,
-            };
-            match instance.apply_static_data(restore_clock, &pack) {
-                Ok(Ok(_)) => {}
-                Ok(Err(fail)) => return Ok(self.fault_lifecycle(envelope, scheduled_steps, fail)),
-                Err(t) => return Err((t, scheduled_steps)),
+            Ok(restored) => restored,
+            Err(RestoreError::Lifecycle(fail)) => {
+                return Ok(self.fault_lifecycle(envelope, scheduled_steps, fail));
             }
-            self.record_static_data_binding(entry.clone());
-        }
-
-        let imported_sched = match instance.import_state(&snap.guest_snapshot) {
-            Ok(Ok(s)) => s,
-            Ok(Err(fail)) => return Ok(self.fault_lifecycle(envelope, scheduled_steps, fail)),
-            Err(t) => return Err((t, scheduled_steps)),
+            Err(RestoreError::Trap(t)) => return Err((t, scheduled_steps)),
         };
-
-        let imported_next = imported_sched.try_resolve_target_tick(snap.logical_tick);
-        if imported_next != Some(snap.next_event_tick) {
-            return Ok(self.fault_lifecycle(
-                envelope,
-                scheduled_steps,
-                LifecycleFailure::new(
-                    "SnapshotScheduleMismatch",
-                    "Imported guest schedule did not match snapshot header NextEventTick.",
-                ),
-            ));
-        }
-
-        let mut restored_hash = match instance.compute_state_hash() {
-            Ok(h) => h,
-            Err(t) => return Err((t, scheduled_steps)),
-        };
-
-        if restored_hash != snap.guest_snapshot.state_digest {
-            return Ok(self.fault_lifecycle(
-                envelope,
-                scheduled_steps,
-                LifecycleFailure::new(
-                    "RestoredStateHashMismatch",
-                    format!(
-                        "Expected state digest {}, computed {restored_hash}.",
-                        snap.guest_snapshot.state_digest
-                    ),
-                ),
-            ));
-        }
-
         self.active_instance = Some(instance);
         self.session_id = Some(snap.session_id);
         self.execution_profile = snap.execution_profile;
@@ -1299,6 +1428,65 @@ impl<S: ArtifactStore, F: GameComponentSandboxFactory> QueueSequencer<S, F> {
             },
             Some(restored_hash),
         ))
+    }
+
+    /// Instantiates the snapshot's logic, rebinds its static data manifest and imports the guest
+    /// state, checking the schedule and state digest against the snapshot header. Rebinds
+    /// `static_data_by_namespace`; the caller commits the rest of the sequencer state.
+    fn instantiate_from_snapshot(
+        &mut self,
+        snap: &SnapshotEnvelope,
+    ) -> Result<
+        (
+            Box<dyn GameComponentInstance>,
+            ComponentDescriptor,
+            Sha256Digest,
+        ),
+        RestoreError,
+    > {
+        let wasm_bytes = self
+            .artifact_store
+            .resolve_logic_component(snap.logic_digest)?;
+        let mut instance = self
+            .sandbox_factory
+            .create_instance(&wasm_bytes, &snap.execution_profile)?;
+        let descriptor = instance.describe()?;
+        let restore_clock = LogicalClock::new(snap.logical_tick, snap.sequence);
+
+        self.static_data_by_namespace.clear();
+        for entry in &snap.static_data_manifest {
+            let pack = StaticDataPack {
+                namespace: entry.namespace.clone(),
+                schema_version: entry.schema_version,
+                content_digest: entry.content_digest,
+                mode: entry.mode,
+                payload: self
+                    .artifact_store
+                    .resolve_static_data(entry.content_digest)?,
+            };
+            instance.apply_static_data(restore_clock, &pack)??;
+            self.record_static_data_binding(entry.clone());
+        }
+
+        let imported_sched = instance.import_state(&snap.guest_snapshot)??;
+        if imported_sched.try_resolve_target_tick(snap.logical_tick) != Some(snap.next_event_tick) {
+            return Err(RestoreError::Lifecycle(LifecycleFailure::new(
+                "SnapshotScheduleMismatch",
+                "Imported guest schedule did not match snapshot header NextEventTick.",
+            )));
+        }
+
+        let restored_hash = instance.compute_state_hash()?;
+        if restored_hash != snap.guest_snapshot.state_digest {
+            return Err(RestoreError::Lifecycle(LifecycleFailure::new(
+                "RestoredStateHashMismatch",
+                format!(
+                    "Expected state digest {}, computed {restored_hash}.",
+                    snap.guest_snapshot.state_digest
+                ),
+            )));
+        }
+        Ok((instance, descriptor, restored_hash))
     }
 
     fn handle_assert_state_hash(

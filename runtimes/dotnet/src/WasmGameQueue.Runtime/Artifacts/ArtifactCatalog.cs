@@ -171,6 +171,64 @@ public sealed class ArtifactCatalog
         return new ArtifactCatalog(manifest.GameId, logic, bootstrap, overlays);
     }
 
+    /// <summary>Suffix of the detached signature next to a manifest (<c>catalog.json.sig</c>).</summary>
+    public const string SignatureSuffix = ".sig";
+
+    /// <summary>
+    /// Signs the exact bytes of a catalog manifest; write the result to the manifest path plus
+    /// <see cref="SignatureSuffix"/>.
+    /// </summary>
+    public static byte[] SignManifest(HmacKeyRing keys, ReadOnlySpan<byte> manifestBytes, ulong issuedAtUnixMs)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        ParsedManifest manifest = ParseManifest(manifestBytes.ToArray());
+        return keys.SignCatalog(CatalogSignature.ForManifest(manifest.GameId, manifestBytes, issuedAtUnixMs));
+    }
+
+    /// <summary>
+    /// Like <see cref="Load"/>, but first checks the manifest against its HMAC signature
+    /// (<c>&lt;manifest&gt;.sig</c>), so only catalogs published by a holder of the key are trusted.
+    /// Throws <see cref="SignatureException"/> for a bad signature and <see cref="InvalidDataException"/>
+    /// when the manifest does not match it.
+    /// </summary>
+    public static ArtifactCatalog LoadSigned(
+        Func<string, byte[]> fetchBytes,
+        HmacKeyRing keys,
+        string manifestFileName = DefaultManifestFileName,
+        uint maxArenaNodes = 65_536)
+    {
+        ArgumentNullException.ThrowIfNull(fetchBytes);
+        ArgumentNullException.ThrowIfNull(keys);
+        byte[] manifestBytes = fetchBytes(manifestFileName);
+        CatalogSignature signature = keys.VerifyCatalog(fetchBytes(manifestFileName + SignatureSuffix));
+        if (signature.ManifestDigest != Sha256Digest.Compute(manifestBytes))
+        {
+            throw new InvalidDataException($"Catalog manifest '{manifestFileName}' does not match its signature.");
+        }
+
+        ArtifactCatalog catalog = Load(
+            path => path == manifestFileName ? manifestBytes : fetchBytes(path),
+            manifestFileName,
+            maxArenaNodes);
+        if (catalog.GameId != signature.GameId)
+        {
+            throw new InvalidDataException(
+                $"Catalog game id '{catalog.GameId}' does not match its signature ('{signature.GameId}').");
+        }
+        return catalog;
+    }
+
+    public static ArtifactCatalog LoadSignedFromDirectory(
+        string artifactsDirectory,
+        HmacKeyRing keys,
+        string manifestFileName = DefaultManifestFileName,
+        uint maxArenaNodes = 65_536)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(artifactsDirectory);
+        string rootFullPath = Path.GetFullPath(artifactsDirectory);
+        return LoadSigned(relativePath => ReadSafeRelativeFile(rootFullPath, relativePath), keys, manifestFileName, maxArenaNodes);
+    }
+
     /// <summary>
     /// Loads and verifies a catalog asynchronously using a custom relative-path byte fetcher
     /// (for example HTTP/CDN downloads, cloud object storage, or async file I/O).

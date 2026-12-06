@@ -312,14 +312,14 @@ Host Sequencer                 Old Logic (v1.2)               New Logic (v1.3)
 ### 5.5 Offline Play & Server-Side Validation Protocol
 
 1. **Session Anchor Establishment**:
-   - Before going offline, the client obtains a server-signed **Session Anchor** containing `(session_id, anchor_seq, anchor_snapshot_digest, catalog_epoch, server_seed_commitment)`.
+   - Before going offline, the client obtains an HMAC-signed **Session Anchor** (§5.6). It carries the session id, the next expected sequence, the anchor tick, the state and transcript digests, the server checkpoint to resume from, the authenticated principal and an expiry.
    - For genesis sessions (`anchor_seq = 0`), the client starts with `InitSession` + `LoadLogic` + `LoadStaticData`.
 2. **Offline Client Execution**:
    - Player actions append `DomainCommand` envelopes stamped with monotonically advancing client `logical_clock.tick` values.
    - Local runtime executes commands immediately for zero-latency responsiveness and periodically records local `CreateSnapshot` recovery checkpoints so app restarts do not replay from `seq = 0`.
    - Commands reference logic and static data by **32-byte `SHA-256` digest** rather than embedding multi-megabyte `.wasm` binaries in the upload stream.
 3. **Server-Side Validation & Security Enforcement**:
-   - Upon reconnection, the client uploads `(session_id, anchor_seq, commands[anchor_seq+1 .. N], claimed_state_hash, claimed_transcript_hash)`.
+   - Upon reconnection, the client uploads a `WGQU` segment: the signed anchor, `commands[next_sequence .. N]`, `claimed_state_hash` and `claimed_transcript_hash` (§5.6). The server answers with a signed **Validation Receipt**. When the segment is accepted, the server also returns the signed anchor for the next segment.
    - Before executing the stream, the server's **Policy Validator** verifies:
      - **Trusted Artifact Allowlist**: Every `LoadLogic`, `UpgradeLogic`, and `LoadStaticData` digest MUST exist in the server's signed GaaS Artifact Catalog and satisfy version sunset/deprecation windows. Untrusted client-supplied `.wasm` code is never executed.
      - **Logical Clock Envelope**: `tick` deltas must fall within plausible bounds `[anchor_wall_time, server_receive_time + skew_tolerance]` to prevent offline speed-hacking / time-travel exploits.
@@ -328,6 +328,61 @@ Host Sequencer                 Old Logic (v1.2)               New Logic (v1.3)
 4. **Entropy & Secret-Outcome Anti-Cheat (Loot Lookahead Mitigation)**:
    - Deterministic client PRNG prevents forged stats, currency edits, cooldown bypasses, and invalid physics/combat moves, *provided* the player cannot profitably reset local storage to preview secret outcomes (save-scumming).
    - High-value secret outcomes (e.g., gacha pulls, mystery chests) emit a deterministic `domain-event` intent (`"loot.roll-requested"`, locking/deducting the key in simulation state) during offline play; the server resolves the secret reward upon validation using server-only entropy and injects the granted reward command at the start of the next anchored segment.
+
+---
+
+### 5.6 HMAC Signing for Server-Side Authority
+
+Validation servers sign what they hand out with **HMAC-SHA256**, so a client (or a compromised edge service) cannot invent an anchor, claim a verdict the server never gave, or point a server at an unpublished catalog. The keys stay on the server side: clients store and return signed records but cannot read their keys or verify them. That is the point of a symmetric MAC: only a holder of the key can create a valid record. Implemented in both runtimes: the protocol types are `signing.rs` / `Signing.cs`, and the server logic is `ValidationAuthority` in `authority.rs` / `Authority/ValidationAuthority.cs`.
+
+**Signed record (`WGQH`).** Every signed record has the same envelope (little-endian, strings and bytes prefixed by their `u32` length):
+
+```text
+"WGQH" | spec_version: u16 | kind: u8 | key_id: string | body: bytes | mac: [u8; 32]
+mac = HMAC-SHA256(secret[key_id], "WGQ-SIG\x01" || every byte before mac)
+```
+
+- The `kind` is part of the MAC, so a signature cannot be moved to another kind of record: `1` session anchor, `2` validation receipt, `3` catalog signature.
+- **Key rotation.** `key_id` (1 to 64 bytes) selects the key in an `HmacKeyRing`. The ring signs with its active key and verifies with every key it still holds: `rotate_to` / `RotateTo` switches the signing key, and `retire` / `Retire` drops an old one. Secrets must be at least 32 bytes, and MACs are compared in constant time.
+- **Record digests.** `signed_record_digest` (SHA-256 of the whole record, MAC included) names a record. Receipts use it to link to anchors.
+- Bodies use the canonical encodings of §6.4. `runtimes/rust/crates/protocol/tests/vectors/signed_anchor.hex` is a golden vector that both runtimes test against.
+
+**Session anchor (kind 1).** The fields are `session_id`, `next_sequence`, `anchor_tick`, `state_digest?`, `transcript_digest`, `snapshot_digest?`, `principal?`, `issued_at_unix_ms` and `expires_at_unix_ms?`.
+- A **genesis anchor** has no snapshot. The segment that follows must start with `InitSession(session_id)`, at sequence 0, with the zero transcript.
+- **Later anchors** name a server-side **checkpoint**: a `WGQS` snapshot taken with `capture_snapshot` / `TryCaptureSnapshot`. Taking a checkpoint processes no command, so it leaves the transcript untouched. Its `sequence` is the next expected command, and its transcript covers every command before it.
+- `resume_from_snapshot` / `TryResumeFromSnapshot` continues an `Unbound` sequencer from a checkpoint with the same sequence, tick and transcript. The client keeps playing without restoring, and the server's transcript stays bit-identical to the client's.
+
+**Segment upload (`WGQU`).** On reconnect, the client sends the following, encoded as `"WGQU" | spec_version | anchor_record | claimed_state_digest | claimed_transcript_digest | WGQI command stream`. The stream may not bundle artifacts.
+- The signed anchor it started from.
+- The commands it ran since then.
+- Its current state digest (`current_state_digest` / `ComputeCurrentStateDigest`).
+- Its current rolling transcript digest.
+
+**Validation (`ValidationAuthority::validate_segment`).** The authority replays the upload on a fresh sequencer over the server's trusted artifact store. That sequencer must use the client's `QueueSequencerOptions`, because they affect the transcript. Checks, in order (rejection code in brackets):
+1. The anchor's MAC and kind (`InvalidAnchorSignature`) and its expiry (`AnchorExpired`).
+2. Policy:
+   - commands are consecutive from `next_sequence` (`SequenceGap`);
+   - no tick earlier than the anchor (`ClockBeforeAnchor`);
+   - the optional **clock envelope**: no tick beyond `anchor_tick + elapsed_wall_seconds × ticks_per_second + skew` (`ClockAheadOfWallTime`);
+   - no `RestoreSnapshot`, and no `InitSession` outside the genesis segment (`ForbiddenCommand`);
+   - every domain command's `actor_id` equals the anchor's `principal` (`ActorMismatch`);
+   - a segment size limit (`SegmentTooLarge`).
+3. Starting point:
+   - a genesis segment must start with `InitSession` for the anchored session (`GenesisMustInitSession`);
+   - otherwise, the checkpoint must match every field of the anchor, then the server resumes from it (`AnchorSnapshotMissing`, `AnchorSnapshotMismatch`, `AnchorRestoreFailed`).
+4. The replay itself: no lifecycle or trap fault (`ReplayFault`), and the session must be the anchored one, still Active (`SessionMismatch`, `SegmentIncomplete`). Domain rejections are legitimate gameplay and are allowed.
+5. The server takes a checkpoint, and its transcript and state digest must equal the client's claims (`TranscriptMismatch`, `StateMismatch`).
+
+**Validation receipt (kind 2).** The receipt is signed and returned whether the segment passed or not. It holds `session_id`, `anchor_digest`, `first_sequence`, `end_sequence`, `final_tick`, the verdict, `rejection_code`, `rejection_message`, `final_state_digest?`, `final_transcript_digest`, `next_anchor_digest?` and `issued_at_unix_ms`.
+- **Accepted:** the authority also signs the **next anchor** and returns the new checkpoint. The server stores the checkpoint under its `snapshot_digest` and passes it back with the next upload.
+- **Chain:** `anchor_digest` → receipt → `next_anchor_digest`, so a session's validated history forms a chain of signed, linked records.
+- Rejection codes are the same in both runtimes; rejection messages are informational.
+
+**Catalog signature (kind 3).** The body is `game_id`, `manifest_digest` (SHA-256 of the exact bytes of `catalog.json`) and `issued_at_unix_ms`.
+- The manifest already pins the SHA-256 of every logic component and data pack, so the signature covers the whole catalog.
+- The publishing pipeline writes `catalog.json.sig` with `ArtifactCatalog::sign_manifest` / `SignManifest`.
+- Validation servers load the catalog with `load_signed` / `LoadSigned` (or the directory variants), which reject an unsigned, re-signed or edited manifest before reading any artifact.
+- Because HMAC needs the secret to verify, catalog signatures protect the path from the publishing pipeline to the validation servers, not to clients. Clients still verify every artifact against the manifest's digests.
 
 ---
 
