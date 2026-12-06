@@ -8,6 +8,7 @@ An end-to-end idle farming game built on **WasmGameQueue**, adapting the game me
 | Static balance data + live-ops overlays | **Rust** | `gamelogic/data` |
 | Terminal UI on the Rust runtime | Rust + ratatui | `rust/` |
 | Terminal UI on the .NET runtime | C# + Termina | `dotnet/src/TermFarm.Cli` |
+| Terminal UI on the C++ runtime | C++20 + [termbox2](https://github.com/termbox/termbox2) | `cpp/` |
 | Desktop UI on the .NET runtime | C# + WinUI 3 | `dotnet/src/TermFarm.App` |
 | Web UI on the browser runtime ([play online](https://gitdonohue.github.io/WasmGameQueue/termfarm/)) | Rust (`wasm-bindgen`) + JavaScript | `web/` |
 
@@ -28,6 +29,7 @@ The game data that crosses the WIT boundary inside `structured-value` arenas is 
 | `gamelogic/data/src/model.generated.rs` | The static data packs |
 | `rust/crates/client/src/model.generated.rs` | The Rust client |
 | `model/TermFarm.Model.generated.cs` (`TermFarm.Model` project) | The .NET clients |
+| `cpp/src/model.generated.hpp` | The C++ client |
 
 The component still exports only `wasm-game-queue:core/guest-logic`, and the encoded bytes are the same as the earlier hand-written code, so recordings, saves and the static data packs are unchanged. After editing the WIT, run `build-models.bat` (or `pwsh model/generate.ps1`), then `build-gamelogic.bat`. The model is the same as [`termfarm2`](../termfarm2/model/termfarm2.wit)'s, so both guests stay interchangeable.
 
@@ -38,6 +40,7 @@ On Windows, each front-end has a launcher in `examples/termfarm/`. The CLI launc
 | Front-end | Launcher |
 | --- | --- |
 | Rust ratatui CLI | `run-rust-cli.bat` |
+| C++ termbox2 CLI (Linux, macOS, WSL) | `run-cpp-cli.sh` |
 | .NET Termina CLI | `run-dotnet-cli.bat` |
 | WinUI 3 desktop app | `run-desktop.bat` |
 
@@ -61,6 +64,30 @@ cargo run --release -p termfarm-cli -- [options]
 
 Or run `examples/termfarm/run-rust-cli.bat`. Same options as above, plus `--artifacts <dir>` (default: `examples/termfarm/artifacts`, or `$TERMFARM_ARTIFACTS`). The Rust CLI autosaves to `%LOCALAPPDATA%/WasmGameQueue/TermFarm/termfarm-session.wgqi`. Rust tests: `cargo test` in `examples/termfarm/rust`.
 
+### Run the C++ termbox2 Terminal UI (CLI)
+
+`cpp/` is a TermFarm front-end on the C++20 runtime ([`runtimes/cpp`](../../runtimes/cpp/README.md)) with a [termbox2](https://github.com/termbox/termbox2) TUI. It has the same tabs, keys, options and `.wgqi` autosave as the Rust and .NET CLIs, and archives replay identically across all of them. `cpp/src/controller.*` is the game-data-free session controller (its data types are generated, `cpp/src/model.generated.hpp`), `cpp/src/ui.*` draws onto an abstract cell canvas, and only `termbox_canvas.cpp` touches the terminal.
+
+```bash
+examples/termfarm/run-cpp-cli.sh [options]        # fetches the dependencies, builds and runs
+```
+
+or, by hand:
+
+```bash
+runtimes/cpp/scripts/fetch-deps.sh                # Wasmtime C API + termbox2.h into runtimes/cpp/third_party
+cmake -S examples/termfarm/cpp -B examples/termfarm/cpp/build -DCMAKE_BUILD_TYPE=Release
+cmake --build examples/termfarm/cpp/build
+examples/termfarm/cpp/build/termfarm --new
+```
+
+termbox2 needs a POSIX terminal, so the interactive UI builds on Linux, macOS and WSL. On native Windows (MSVC) everything else builds, including the tests, and the headless mode works:
+
+```powershell
+termfarm --frame --new --keys "1pw" --tab farm --size 100x36   # play keys, print one frame as text
+```
+
+`--frame` is also handy for scripting and tests (`--keys` takes the keys of the footer; it never writes the default save unless `--save` is given). C++ tests: `ctest --test-dir examples/termfarm/cpp/build`.
 ### Run the Windows App SDK (WinUI 3) Desktop Game
 
 ```powershell

@@ -13,7 +13,8 @@ cargo run --release --manifest-path tools/wit-model-gen/Cargo.toml -- model.wit 
     --rust client/src/model.generated.rs --rust-protocol wasm_game_queue_runtime::protocol `
     --rust-guest logic/src/model.generated.rs `
     --csharp-guest logic/Model.generated.cs --guest-namespace MyGame.Logic.Model `
-    --csharp-host Model.generated.cs --host-namespace MyGame.Model
+    --csharp-host Model.generated.cs --host-namespace MyGame.Model `
+    --cpp model.generated.hpp --cpp-namespace mygame::model
 ```
 
 Add `--check` to fail instead of writing when a generated file is out of date. See
@@ -27,6 +28,7 @@ Add `--check` to fail instead of writing when a generated file is out of date. S
 | `--rust-guest` | `VTree` / `ArenaView` and the wit-bindgen types of `runtimes/rust/crates/guest` | Rust guest components |
 | `--csharp-guest` | `VTree` / `ArenaView` of `runtimes/dotnet/guest/WasmGameQueue.Guest` and the wit-bindgen types | C# guest components (also builds in-process) |
 | `--csharp-host` | `StructuredValue` / `StructuredValueBuilder` of `WasmGameQueue.Protocol` | .NET clients, static data packagers |
+| `--cpp` | `wgq::StructuredValue` / `wgq::ValueTree` of the C++20 runtime (`runtimes/cpp`) | C++ clients and tools. One self-contained header: records become structs with `to_value_tree()` / `decode()`, variants become classes with a case factory per case, `kind()`, `payload()`, `decode(kind, payload)` and `as_<case>()` accessors, and decoding failures throw `ModelError` |
 
 ## Encoding rules
 

@@ -6,8 +6,10 @@
 //!     [--rust-guest <out.rs> [--rust-guest-crate <path>]]
 //!     [--csharp-guest <out.cs> --guest-namespace <ns>]
 //!     [--csharp-host <out.cs> --host-namespace <ns>]
+//!     [--cpp <out.hpp> --cpp-namespace <ns>]
 //! ```
 
+mod cpp_gen;
 mod csharp_gen;
 mod model;
 mod rust_gen;
@@ -25,6 +27,7 @@ struct Args {
     rust_guest_crate: String,
     guest: Option<(PathBuf, String)>,
     host: Option<(PathBuf, String)>,
+    cpp: Option<(PathBuf, String)>,
 }
 
 fn parse_args() -> Result<Args> {
@@ -39,6 +42,8 @@ fn parse_args() -> Result<Args> {
     let mut guest_ns = None;
     let mut host_out = None;
     let mut host_ns = None;
+    let mut cpp_out = None;
+    let mut cpp_ns = None;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -54,6 +59,8 @@ fn parse_args() -> Result<Args> {
             "--guest-namespace" => guest_ns = Some(value()?),
             "--csharp-host" => host_out = Some(PathBuf::from(value()?)),
             "--host-namespace" => host_ns = Some(value()?),
+            "--cpp" => cpp_out = Some(PathBuf::from(value()?)),
+            "--cpp-namespace" => cpp_ns = Some(value()?),
             "-h" | "--help" => {
                 println!("{}", include_str!("usage.txt"));
                 std::process::exit(0);
@@ -69,12 +76,12 @@ fn parse_args() -> Result<Args> {
 
     let pair = |out: Option<PathBuf>,
                 ns: Option<String>,
-                flag: &str|
+                flags: (&str, &str)|
      -> Result<Option<(PathBuf, String)>> {
         match (out, ns) {
             (Some(out), Some(ns)) => Ok(Some((out, ns))),
             (None, None) => Ok(None),
-            _ => bail!("--csharp-{flag} and --{flag}-namespace go together"),
+            _ => bail!("{} and {} go together", flags.0, flags.1),
         }
     };
 
@@ -86,8 +93,9 @@ fn parse_args() -> Result<Args> {
         rust_protocol,
         rust_guest,
         rust_guest_crate,
-        guest: pair(guest_out, guest_ns, "guest")?,
-        host: pair(host_out, host_ns, "host")?,
+        guest: pair(guest_out, guest_ns, ("--csharp-guest", "--guest-namespace"))?,
+        host: pair(host_out, host_ns, ("--csharp-host", "--host-namespace"))?,
+        cpp: pair(cpp_out, cpp_ns, ("--cpp", "--cpp-namespace"))?,
     })
 }
 
@@ -126,6 +134,13 @@ fn run() -> Result<()> {
         };
         outputs.push((path.clone(), rust_gen::emit(&model, &opts)));
     }
+    if let Some((path, namespace)) = &args.cpp {
+        let opts = cpp_gen::CppOptions {
+            namespace: namespace.clone(),
+            source: source.clone(),
+        };
+        outputs.push((path.clone(), cpp_gen::emit(&model, &opts)));
+    }
     for (target, flavor) in [
         (&args.guest, csharp_gen::Flavor::Guest),
         (&args.host, csharp_gen::Flavor::Host),
@@ -141,7 +156,7 @@ fn run() -> Result<()> {
     }
     if outputs.is_empty() {
         bail!(
-            "nothing to generate: pass --rust, --rust-guest, --csharp-guest and/or --csharp-host"
+            "nothing to generate: pass --rust, --rust-guest, --csharp-guest, --csharp-host and/or --cpp"
         );
     }
 

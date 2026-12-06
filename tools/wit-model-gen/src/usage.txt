@@ -13,4 +13,6 @@ Options:
   --guest-namespace <ns>      Namespace of the guest codecs
   --csharp-host <out.cs>      Write C# codecs for .NET hosts (WasmGameQueue.Protocol)
   --host-namespace <ns>       Namespace of the host codecs
+  --cpp <out.hpp>             Write a C++20 header for hosts (wasm-game-queue C++ runtime, runtimes/cpp)
+  --cpp-namespace <ns>        Namespace of the C++ codecs
   --check                     Fail if a generated file differs instead of writing it

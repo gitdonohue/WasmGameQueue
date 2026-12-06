@@ -24,6 +24,12 @@ Invoke-Generator @(
     "--host-namespace", "TermFarm.Model"
 )
 
+# C++ client of the C++20 runtime (examples/termfarm/cpp).
+Invoke-Generator @(
+    "--cpp", (Join-Path $root "cpp/src/model.generated.hpp"),
+    "--cpp-namespace", "termfarm::model"
+)
+
 # Static data packager, which depends on the protocol crate directly.
 Invoke-Generator @(
     "--rust", (Join-Path $root "gamelogic/data/src/model.generated.rs"),

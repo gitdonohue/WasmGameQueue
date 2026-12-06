@@ -1,0 +1,7 @@
+add_executable(termfarm_tests test_main.cpp client_tests.cpp ui_tests.cpp)
+target_link_libraries(termfarm_tests PRIVATE termfarm_ui)
+target_include_directories(termfarm_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../runtimes/cpp/tests)
+target_compile_definitions(termfarm_tests PRIVATE TERMFARM_TEST_ARTIFACTS="${TERMFARM_ARTIFACTS_DIR}")
+termfarm_warnings(termfarm_tests)
+wgq_copy_runtime_dlls(termfarm_tests)
+add_test(NAME termfarm_tests COMMAND termfarm_tests)
