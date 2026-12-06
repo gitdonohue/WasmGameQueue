@@ -42,14 +42,14 @@ The game data that crosses the WIT boundary inside `structured-value` arenas is 
 | `model/TermFarm2.Model.generated.cs` (`TermFarm2.Model` project) | The .NET client and the static data packager |
 | `frontend/rust/crates/client/src/model.generated.rs` | The Rust client |
 
-The component still exports only `wasm-game-queue:core/guest-logic`, and the encoded bytes are the same as the earlier hand-written code, so recordings, saves and the static data packs are unchanged. After editing the WIT, run `pwsh model/generate.ps1` (needs Rust; on Windows dot-source `frontend/rust/env.ps1` first), then rebuild the guest. `generate.ps1 -Check` fails if a generated file is out of date.
+The component still exports only `wasm-game-queue:core/guest-logic`, and `wit/game-queue.wit` is unchanged. `generate.ps1` passes `--binary`, so every record is a tightly packed binary blob (no field names on the wire) carried as the single `bytes-val` node of its `structured-value`; the layout is described in the [generator README](../../tools/wit-model-gen/README.md#binary-encoding---binary). The static data packs are about 6x smaller (the crops pack went from 1,817 to 241 bytes). The encoding is positional, so the guest, the clients and the data packs must be regenerated and rebuilt together, and queues or saves recorded before this change no longer decode. The guest's own `structured-state` snapshot is not part of the model and keeps its keyed encoding. After editing the WIT, run `pwsh model/generate.ps1` (needs Rust; on Windows dot-source `frontend/rust/env.ps1` first), then rebuild the guest. `generate.ps1 -Check` fails if a generated file is out of date.
 
 ## How the C# guest works
 
 - `logic/` implements `wasm-game-queue:core/guest-logic` with `BytecodeAlliance.Componentize.DotNet`. The generated WIT bindings call into `GuestLogicExportsImpl`; rules live in `FarmSimulation.cs` / `Commands.cs`.
-- The guest is a faithful port of the Rust TermFarm guest, including the SplitMix64/Xoshiro256** PRNG and domain-separated SHA-256 state hash. A test in `frontend/rust/crates/client/tests/` runs one command script against **both** guests and asserts the resulting farm views are identical.
+- The guest is a faithful port of the Rust TermFarm guest, including the SplitMix64/Xoshiro256** PRNG and domain-separated SHA-256 state hash. A test in `frontend/rust/crates/client/tests/` runs one command script against **both** guests and asserts the resulting farm views are identical (both examples use the same binary encoding).
 - NativeAOT-LLVM components import WASI. `build.ps1` plugs [`tools/wasi-deterministic-stub`](../../tools/wasi-deterministic-stub) into the component with `wac`, leaving a component whose only import is the type-only `wasm-game-queue:core/types` interface, which satisfies the sandbox's zero-ambient-authority rule.
-- The static data packs written by the C# packager are byte-for-byte identical to the packs written by the Rust packager in `termfarm`.
+- The static data packs are written by the C# packager using the same generated model codecs as the guest and the clients; they are byte-for-byte identical to the packs written by the Rust packager in `termfarm` (same model, same binary encoding).
 
 Guest-side notes learned the hard way under NativeAOT-LLVM (wasi-wasm):
 

@@ -2,7 +2,7 @@
   "gameId": "termfarm2",
   "logic": {
     "file": "termfarm2_logic.wasm",
-    "sha256": "43c6ac8eb675f09facfcc1ff83570f9eff8015dcfa8bff5cb6120b0a02bb402c"
+    "sha256": "c5ce1d14f116a80265299befb2d184a7f32722cf0a560dceeedaf868a0743497"
   },
   "bootstrapPacks": [
     {
@@ -14,7 +14,7 @@
       "schemaVersion": "1.0.0",
       "mode": "replace-all",
       "file": "data/termfarm.economy.v1.0.0.wgqv",
-      "sha256": "c42d1c4dbda5103111acf19859f6acb1444b7cd4406ab3ddfeaf3a1a93bdc9f3"
+      "sha256": "689b151435fdfffdcbc0f3b90ab4e6102ca788c4642e1f974ad723922095b86d"
     },
     {
       "id": "crops-base",
@@ -25,7 +25,7 @@
       "schemaVersion": "1.0.0",
       "mode": "replace-all",
       "file": "data/termfarm.crops.v1.0.0.wgqv",
-      "sha256": "c70b586af13daf84ea45fcf1dcc86b3135ac9439e74d17dc14f7b61eb430b26e"
+      "sha256": "de51dd0af69dfb9572fa20d6692d630a6c7cc9941e1e3158cffb080f2f7ba803"
     }
   ],
   "liveOpsOverlays": [
@@ -38,7 +38,7 @@
       "schemaVersion": "1.1.0",
       "mode": "overlay",
       "file": "data/termfarm.crops.harvest_festival.v1.1.0.wgqv",
-      "sha256": "022c9bd42b94f8e53eb10a5e7d9a0b46701d69cc398c24a72ec50c04b6c13f40"
+      "sha256": "e4199729493354039707479eb41084300b40791246fdcc9557ab46a1af518c99"
     }
   ]
 }

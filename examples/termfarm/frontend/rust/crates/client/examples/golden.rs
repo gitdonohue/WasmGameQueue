@@ -5,11 +5,12 @@
 use std::rc::Rc;
 
 use termfarm_client::runtime::protocol::{
-    CommandEnvelope, ExecutionProfile, QueueCommandPayload, StructuredValue, ValueTree,
+    CommandEnvelope, ExecutionProfile, QueueCommandPayload, StructuredValue,
 };
 use termfarm_client::runtime::{
     QueueSequencer, QueueSequencerOptions, WasmtimeComponentSandboxFactory,
 };
+use termfarm_client::model::{FarmPlant, FarmView, MarketBuy};
 use termfarm_client::TermFarmCatalog;
 
 fn main() {
@@ -47,12 +48,10 @@ fn main() {
         termfarm_client::runtime::protocol::ResponsePayload::DomainApplied { response, .. } => response.clone(),
         _ => panic!(),
     };
-    let listings = view.get_field(0, "market_listings").unwrap();
-    let first = view.seq_at(listings).unwrap()[0];
-    let id = view.get_str(first, "id").unwrap().to_string();
+    let id = FarmView::decode(&view).unwrap().market_listings[0].id.clone();
     println!("seed {id}");
-    send(&mut seq, 1, domain("market.buy", ValueTree::map(vec![("seed_id", ValueTree::str(id.clone())), ("amount", ValueTree::u32(2))]).build()));
-    send(&mut seq, 2, domain("farm.plant", ValueTree::map(vec![("seed_id", ValueTree::str(id.clone()))]).build()));
+    send(&mut seq, 1, domain("market.buy", MarketBuy { seed_id: id.clone(), amount: Some(2) }.to_structured_value()));
+    send(&mut seq, 2, domain("farm.plant", FarmPlant { seed_id: id.clone(), plot_index: None }.to_structured_value()));
     send(&mut seq, 200000, QueueCommandPayload::AdvanceClock);
     send(&mut seq, 200000, domain("farm.harvest", StructuredValue::empty()));
     send(&mut seq, 200001, domain("inventory.sell", StructuredValue::empty()));

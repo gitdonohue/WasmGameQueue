@@ -12,24 +12,26 @@ pub enum Flavor {
 
 pub struct CSharpOptions {
     pub flavor: Flavor,
+    /// Schema-driven binary encoding instead of keyed `structured-value` mappings.
+    pub binary: bool,
     pub namespace: String,
     pub source: String,
 }
 
-struct Names {
-    access: &'static str,
+pub(crate) struct Names {
+    pub access: &'static str,
     /// The structured value type.
-    value: &'static str,
+    pub value: &'static str,
     /// The tree builder type.
-    tree: &'static str,
+    pub tree: &'static str,
     /// The class with the static tree-building methods.
-    builder: &'static str,
+    pub builder: &'static str,
     /// The reader passed to decoders.
-    reader: &'static str,
+    pub reader: &'static str,
 }
 
 impl Flavor {
-    fn names(self) -> Names {
+    pub(crate) fn names(self) -> Names {
         match self {
             Flavor::Guest => Names {
                 access: "internal",
@@ -50,6 +52,9 @@ impl Flavor {
 }
 
 pub fn emit(model: &Model, opts: &CSharpOptions) -> String {
+    if opts.binary {
+        return crate::csharp_bin::emit(model, opts);
+    }
     let n = opts.flavor.names();
     let mut out = String::new();
     let _ = writeln!(
@@ -70,7 +75,7 @@ pub fn emit(model: &Model, opts: &CSharpOptions) -> String {
         out.push('\n');
         match item {
             Item::Record(r) => record(&mut out, r, &n, opts.flavor),
-            Item::Variant(v) => variant(&mut out, v, &n, &opts.namespace),
+            Item::Variant(v) => variant(&mut out, v, &n, &opts.namespace, false),
         }
     }
     out
@@ -217,7 +222,7 @@ fn support(out: &mut String, flavor: Flavor, n: &Names) {
     out.push_str("}\n");
 }
 
-fn docs(out: &mut String, docs: &Option<String>, indent: &str) {
+pub(crate) fn docs(out: &mut String, docs: &Option<String>, indent: &str) {
     if let Some(docs) = docs {
         let _ = writeln!(out, "{indent}/// <summary>");
         for line in docs.lines() {
@@ -231,7 +236,7 @@ fn docs(out: &mut String, docs: &Option<String>, indent: &str) {
     }
 }
 
-fn cs_ty(ty: &Ty) -> String {
+pub(crate) fn cs_ty(ty: &Ty) -> String {
     match ty {
         Ty::Bool => "bool".into(),
         Ty::U32 => "uint".into(),
@@ -245,7 +250,7 @@ fn cs_ty(ty: &Ty) -> String {
     }
 }
 
-fn field_ty(f: &Field) -> String {
+pub(crate) fn field_ty(f: &Field) -> String {
     let ty = cs_ty(&f.ty);
     if f.optional { format!("{ty}?") } else { ty }
 }
@@ -308,7 +313,7 @@ fn write_tree(ty: &Ty, expr: &str, n: &Names, flavor: Flavor) -> String {
     }
 }
 
-fn local(f: &Field) -> String {
+pub(crate) fn local(f: &Field) -> String {
     format!("{}Value", camel(&f.name))
 }
 
@@ -446,7 +451,7 @@ fn record(out: &mut String, r: &Record, n: &Names, flavor: Flavor) {
     out.push_str("}\n");
 }
 
-fn variant(out: &mut String, v: &Variant, n: &Names, namespace: &str) {
+pub(crate) fn variant(out: &mut String, v: &Variant, n: &Names, namespace: &str, binary: bool) {
     let name = pascal(&v.name);
     docs(out, &v.docs, "");
     let _ = writeln!(out, "{} abstract partial record {name}", n.access);
@@ -484,9 +489,14 @@ fn variant(out: &mut String, v: &Variant, n: &Names, namespace: &str) {
                     "        public override string Kind => \"{}\";\n",
                     c.kind()
                 );
+                let payload = if binary {
+                    "Value.ToStructuredValue()"
+                } else {
+                    "ModelCodec.Envelope(Value.ToValueTree())"
+                };
                 let _ = writeln!(
                     out,
-                    "        public override {} ToPayload() => ModelCodec.Envelope(Value.ToValueTree());",
+                    "        public override {} ToPayload() => {payload};",
                     n.value
                 );
                 out.push_str("    }\n\n");

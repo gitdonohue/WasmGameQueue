@@ -1,7 +1,7 @@
 //! `wit-model-gen`: generates typed `structured-value` codecs from a WIT model file.
 //!
 //! ```text
-//! wit-model-gen <model.wit> [--interface <name>] [--check]
+//! wit-model-gen <model.wit> [--interface <name>] [--check] [--binary]
 //!     [--rust <out.rs> [--rust-protocol <path>]]
 //!     [--rust-guest <out.rs> [--rust-guest-crate <path>]]
 //!     [--csharp-guest <out.cs> --guest-namespace <ns>]
@@ -9,9 +9,12 @@
 //!     [--cpp <out.hpp> --cpp-namespace <ns>]
 //! ```
 
+mod cpp_bin;
 mod cpp_gen;
+mod csharp_bin;
 mod csharp_gen;
 mod model;
+mod rust_bin;
 mod rust_gen;
 
 use anyhow::{Context, Result, bail};
@@ -21,6 +24,7 @@ struct Args {
     input: PathBuf,
     interface: Option<String>,
     check: bool,
+    binary: bool,
     rust: Option<PathBuf>,
     rust_protocol: String,
     rust_guest: Option<PathBuf>,
@@ -34,6 +38,7 @@ fn parse_args() -> Result<Args> {
     let mut input = None;
     let mut interface = None;
     let mut check = false;
+    let mut binary = false;
     let mut rust = None;
     let mut rust_protocol = "wasm_game_queue_protocol".to_string();
     let mut rust_guest = None;
@@ -51,6 +56,7 @@ fn parse_args() -> Result<Args> {
         match arg.as_str() {
             "--interface" => interface = Some(value()?),
             "--check" => check = true,
+            "--binary" => binary = true,
             "--rust" => rust = Some(PathBuf::from(value()?)),
             "--rust-protocol" => rust_protocol = value()?,
             "--rust-guest" => rust_guest = Some(PathBuf::from(value()?)),
@@ -89,6 +95,7 @@ fn parse_args() -> Result<Args> {
         input: input.context("missing input .wit file (see --help)")?,
         interface,
         check,
+        binary,
         rust,
         rust_protocol,
         rust_guest,
@@ -115,12 +122,17 @@ fn run() -> Result<()> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
 
+    if args.binary {
+        model::check_binary(&model)?;
+    }
+
     let mut outputs: Vec<(PathBuf, String)> = Vec::new();
     if let Some(path) = &args.rust {
         let opts = rust_gen::RustOptions {
             flavor: rust_gen::RustFlavor::Host {
                 protocol: args.rust_protocol.clone(),
             },
+            binary: args.binary,
             source: source.clone(),
         };
         outputs.push((path.clone(), rust_gen::emit(&model, &opts)));
@@ -130,12 +142,14 @@ fn run() -> Result<()> {
             flavor: rust_gen::RustFlavor::Guest {
                 krate: args.rust_guest_crate.clone(),
             },
+            binary: args.binary,
             source: source.clone(),
         };
         outputs.push((path.clone(), rust_gen::emit(&model, &opts)));
     }
     if let Some((path, namespace)) = &args.cpp {
         let opts = cpp_gen::CppOptions {
+            binary: args.binary,
             namespace: namespace.clone(),
             source: source.clone(),
         };
@@ -148,6 +162,7 @@ fn run() -> Result<()> {
         if let Some((path, namespace)) = target {
             let opts = csharp_gen::CSharpOptions {
                 flavor,
+                binary: args.binary,
                 namespace: namespace.clone(),
                 source: source.clone(),
             };

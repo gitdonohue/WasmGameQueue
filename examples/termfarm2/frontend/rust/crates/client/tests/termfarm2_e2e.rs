@@ -109,5 +109,3 @@ fn csharp_guest_matches_rust_guest_behaviour_for_identical_command_script() {
 
     assert_eq!(csharp_view, rust_view);
 }
-
-

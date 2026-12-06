@@ -7,7 +7,7 @@ namespace TermFarm2.Data;
 /// <summary>
 /// Authoritative C# game balance data matching <c>indium114/termfarm</c>
 /// (<c>crops.rs</c>, <c>market.rs</c>, <c>plot_pricing.rs</c>, <c>init_cmd.rs</c>).
-/// Produces canonical <c>WGQ-VAL</c> packs bit-identical to the Rust <c>termfarm-data</c> crate.
+/// Produces canonical <c>WGQ-VAL</c> packs with the same balance data as the Rust <c>termfarm-data</c> crate.
 /// The pack payloads are the <see cref="CropCatalog"/> and <see cref="EconomyConfig"/> records
 /// generated from <c>model/termfarm2.wit</c>.
 /// </summary>

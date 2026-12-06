@@ -5,7 +5,10 @@ add_executable(wgq_tests
     sandbox_tests.cpp
     termfarm_tests.cpp)
 target_link_libraries(wgq_tests PRIVATE wasm_game_queue)
-target_include_directories(wgq_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+# The generated TermFarm model codecs (model.generated.hpp) decode the game data in termfarm_tests.cpp.
+target_include_directories(wgq_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../examples/termfarm/frontend/cpp/src)
 target_compile_definitions(wgq_tests PRIVATE
     WGQ_TERMFARM_ARTIFACTS="${CMAKE_CURRENT_SOURCE_DIR}/../../../examples/termfarm/artifacts")
 if(MSVC)

@@ -114,12 +114,29 @@ std::string describe_response(const ResponseEnvelope& response) {
 
 namespace {
 
+std::string event_message(const Event& event) {
+    if (auto* e = event.as_seed_bought()) return e->message;
+    if (auto* e = event.as_market_rotated()) return e->message;
+    if (auto* e = event.as_crop_planted()) return e->message;
+    if (auto* e = event.as_crop_harvested()) return e->message;
+    if (auto* e = event.as_crop_sold()) return e->message;
+    if (auto* e = event.as_plot_purchased()) return e->message;
+    if (auto* e = event.as_crop_matured()) return e->message;
+    return {};
+}
+
 std::vector<std::string> extract_event_messages(const ResponseEnvelope& response) {
     std::vector<std::string> out;
     for (const auto& step : response.scheduled_steps) {
         for (const auto& event : step.events) {
-            auto message = event.payload.get_str(0, "message");
-            if (message && !message->empty()) out.emplace_back(*message);
+            std::optional<Event> decoded;
+            try {
+                decoded = Event::decode(event.event_kind, event.payload);
+            } catch (const ModelError&) {
+                continue;
+            }
+            std::string message = event_message(*decoded);
+            if (!message.empty()) out.push_back(std::move(message));
         }
     }
     return out;

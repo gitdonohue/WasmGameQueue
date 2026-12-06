@@ -17,7 +17,8 @@ cargo run --release --manifest-path tools/wit-model-gen/Cargo.toml -- model.wit 
     --cpp model.generated.hpp --cpp-namespace mygame::model
 ```
 
-Add `--check` to fail instead of writing when a generated file is out of date. See
+Add `--check` to fail instead of writing when a generated file is out of date, and `--binary` for the
+[binary encoding](#binary-encoding---binary). See
 [`examples/termfarm/model`](../../examples/termfarm/model) (Rust guest) and
 [`examples/termfarm2/model`](../../examples/termfarm2/model) (C# guest) for complete examples
 (`generate.ps1`).
@@ -48,6 +49,43 @@ mapping without fields, so all-optional records decode from it.
 Decoding fails with a `ModelError` when a required field is missing, a value has the wrong type,
 or a kind is unknown. Unknown fields are ignored, so adding an optional field stays compatible
 with older data.
+
+## Binary encoding (`--binary`)
+
+By default every record is a keyed `mapping`, so each message repeats its field names. `--binary`
+instead generates a schema-driven encoding (for every output: `--rust`, `--rust-guest`,
+`--csharp-guest`, `--csharp-host` and `--cpp`) that both sides derive from the same WIT, so no
+names travel on the wire. It is used by [`examples/termfarm`](../../examples/termfarm) and
+[`examples/termfarm2`](../../examples/termfarm2), whose guests and clients are byte-compatible; without
+the flag you get the mapping encoding. The generated code is self-contained (a small `ModelWriter` / `ModelReader` is emitted
+into each file) and the public API of the generated types does not change.
+
+A record, a command payload, an event payload, a response or a data pack is carried as a
+`structured-value` with a single `scalar(bytes-val(...))` node, so hosts, the queue, recordings,
+hashing and replay stay game-agnostic. The bytes are:
+
+| WIT | Bytes |
+| --- | --- |
+| `record` | `ceil(n / 8)` presence bytes for its `n` `option<T>` fields (bit `i` of byte `i / 8` is the `i`-th optional field, in declaration order; none when `n` is 0), then the present fields in declaration order |
+| `u32`, `u64` | unsigned LEB128, minimal length |
+| `s32`, `s64` | zigzag, then unsigned LEB128 |
+| `f64` | 8 bytes little-endian (NaN canonicalized to `0x7FF8000000000000`) |
+| `bool` | one byte, `0` or `1` |
+| `string` | LEB128 byte length, then UTF-8 |
+| `list<T>` | LEB128 element count, then the elements |
+| nested `record` | its fields, inline |
+| top-level `variant` | unchanged: the kind string plus the payload record's bytes |
+
+A payload record whose fields are all optional and all absent is sent as the empty value, and the
+empty value decodes as that record. Decoding fails with a `ModelError` on truncated input, trailing
+bytes, a non-minimal or out-of-range integer, invalid UTF-8, a list longer than the bytes left, or
+a value that is not one bytes node.
+
+The encoding is positional: unlike the mapping encoding, adding or reordering fields breaks
+compatibility with data written by the previous schema, and unknown fields cannot be skipped.
+Regenerate every codec and rebuild the guest and the data packs together, and treat saved queues
+as tied to the schema they were recorded with. Because every list element must take at least one
+byte, a list of a record without fields is rejected by the generator.
 
 ## Supported subset
 

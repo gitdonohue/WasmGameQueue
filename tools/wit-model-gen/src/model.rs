@@ -226,6 +226,36 @@ fn docs_of(docs: &Docs) -> Option<String> {
         .filter(|d| !d.is_empty())
 }
 
+/// The binary encoding writes a list length and requires every element to take at least one byte,
+/// so a record without fields cannot be a list element.
+pub fn check_binary(model: &Model) -> Result<()> {
+    let empty: Vec<&str> = model
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Record(r) if r.fields.is_empty() => Some(r.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    for item in &model.items {
+        if let Item::Record(r) = item {
+            for f in &r.fields {
+                if let Ty::List(elem) = &f.ty
+                    && let Ty::Record(name) = elem.as_ref()
+                    && empty.contains(&name.as_str())
+                {
+                    bail!(
+                        "field `{}` of record `{}`: the binary encoding does not support a list of the empty record `{name}`",
+                        f.name,
+                        r.name
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn snake(name: &str) -> String {
     name.replace('-', "_")
 }

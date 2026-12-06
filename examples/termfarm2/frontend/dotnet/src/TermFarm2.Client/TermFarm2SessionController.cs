@@ -424,7 +424,9 @@ public sealed class TermFarm2SessionController : IDisposable
         {
             foreach (DomainEvent ev in step.Events)
             {
-                string? msg = ev.Payload.GetStr(0, "message");
+                string? msg = Event.TryDecode(ev.EventKind, ev.Payload, out Event decoded, out _)
+                    ? EventMessage(decoded)
+                    : null;
                 if (!string.IsNullOrEmpty(msg))
                 {
                     messages.Add(msg);
@@ -433,6 +435,18 @@ public sealed class TermFarm2SessionController : IDisposable
         }
         return messages;
     }
+
+    private static string EventMessage(Event ev) => ev switch
+    {
+        Event.SeedBought e => e.Value.Message,
+        Event.MarketRotated e => e.Value.Message,
+        Event.CropPlanted e => e.Value.Message,
+        Event.CropHarvested e => e.Value.Message,
+        Event.CropSold e => e.Value.Message,
+        Event.PlotPurchased e => e.Value.Message,
+        Event.CropMatured e => e.Value.Message,
+        _ => "",
+    };
 
     private static string DescribeCommand(QueueCommandPayload cmd) => cmd switch
     {

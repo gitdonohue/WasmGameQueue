@@ -14,6 +14,8 @@ pub enum RustFlavor {
 
 pub struct RustOptions {
     pub flavor: RustFlavor,
+    /// Schema-driven binary encoding instead of keyed `structured-value` mappings.
+    pub binary: bool,
     pub source: String,
 }
 
@@ -77,6 +79,9 @@ fn seq_at(v: &StructuredValue, i: u32) -> Option<&[u32]> { ArenaView(v).seq_at(i
 "#;
 
 pub fn emit(model: &Model, opts: &RustOptions) -> String {
+    if opts.binary {
+        return crate::rust_bin::emit(model, opts);
+    }
     let mut out = String::new();
     let prelude = match &opts.flavor {
         RustFlavor::Host { protocol } => HOST_PRELUDE.replace("{P}", protocol),
@@ -127,13 +132,13 @@ fn envelope(tree: Tree) -> StructuredValue {{
         out.push('\n');
         match item {
             Item::Record(r) => record(&mut out, r),
-            Item::Variant(v) => variant(&mut out, v),
+            Item::Variant(v) => variant(&mut out, v, false),
         }
     }
     out
 }
 
-fn docs(out: &mut String, docs: &Option<String>, indent: &str) {
+pub(crate) fn docs(out: &mut String, docs: &Option<String>, indent: &str) {
     if let Some(docs) = docs {
         for line in docs.lines() {
             let _ = writeln!(
@@ -145,7 +150,7 @@ fn docs(out: &mut String, docs: &Option<String>, indent: &str) {
     }
 }
 
-fn ident(name: &str) -> String {
+pub(crate) fn ident(name: &str) -> String {
     let s = snake(name);
     match s.as_str() {
         "type" | "match" | "move" | "ref" | "self" | "struct" | "enum" | "fn" | "mod" | "use"
@@ -157,7 +162,7 @@ fn ident(name: &str) -> String {
     }
 }
 
-fn rust_ty(ty: &Ty) -> String {
+pub(crate) fn rust_ty(ty: &Ty) -> String {
     match ty {
         Ty::Bool => "bool".into(),
         Ty::U32 => "u32".into(),
@@ -335,7 +340,7 @@ fn record(out: &mut String, r: &Record) {
     let _ = writeln!(out, "}}");
 }
 
-fn variant(out: &mut String, v: &Variant) {
+pub(crate) fn variant(out: &mut String, v: &Variant, binary: bool) {
     let name = pascal(&v.name);
     docs(out, &v.docs, "");
     let _ = writeln!(out, "#[derive(Clone, Debug, PartialEq)]");
@@ -383,13 +388,23 @@ fn variant(out: &mut String, v: &Variant) {
     let _ = writeln!(out, "        match self {{");
     for c in &v.cases {
         if c.payload.is_some() {
+            let expr = if binary {
+                "p.to_structured_value()"
+            } else {
+                "envelope(p.to_value_tree())"
+            };
             let _ = writeln!(
                 out,
-                "            Self::{}(p) => envelope(p.to_value_tree()),",
+                "            Self::{}(p) => {expr},",
                 pascal(&c.name)
             );
         } else {
-            let _ = writeln!(out, "            Self::{} => empty(),", pascal(&c.name));
+            let empty = if binary {
+                "empty_value()"
+            } else {
+                "empty()"
+            };
+            let _ = writeln!(out, "            Self::{} => {empty},", pascal(&c.name));
         }
     }
     let _ = writeln!(out, "        }}");

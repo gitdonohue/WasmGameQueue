@@ -9,7 +9,13 @@
 #include "wgq/wasmtime_sandbox.hpp"
 #include "wgq/wire.hpp"
 
+// The generated TermFarm model codecs (the termfarm2 wit declares the same records).
+#include "model.generated.hpp"
+
 using namespace wgq;
+using termfarm::model::FarmPlant;
+using termfarm::model::FarmView;
+using termfarm::model::MarketBuy;
 
 // End-to-end tests of the C++ runtime hosting the real TermFarm game logic component. They are
 // skipped when the artifacts are not present.
@@ -66,24 +72,21 @@ struct Harness {
     }
 };
 
-const StructuredValue& view_of(const ResponseEnvelope& r) {
-    return std::get<DomainAppliedPayload>(r.payload).response;
+FarmView view_of(const ResponseEnvelope& r) {
+    return FarmView::decode(std::get<DomainAppliedPayload>(r.payload).response);
 }
 
-std::string first_listing_id(const StructuredValue& view) {
-    auto listings = view.get_field(0, "market_listings");
-    CHECK(listings.has_value());
-    const auto* items = view.seq_at(*listings);
-    CHECK(items && !items->empty());
-    return std::string(view.get_str((*items)[0], "id").value_or(""));
+std::string first_listing_id(const FarmView& view) {
+    CHECK(!view.market_listings.empty());
+    return view.market_listings.empty() ? std::string() : view.market_listings[0].id;
 }
 
 StructuredValue buy_payload(const std::string& seed_id, std::uint32_t amount) {
-    return ValueTree::mapping({{"seed_id", ValueTree::string(seed_id)}, {"amount", ValueTree::u32(amount)}}).build();
+    return MarketBuy{seed_id, amount}.to_structured_value();
 }
 
 StructuredValue plant_payload(const std::string& seed_id) {
-    return ValueTree::mapping({{"seed_id", ValueTree::string(seed_id)}}).build();
+    return FarmPlant{seed_id, std::nullopt}.to_structured_value();
 }
 
 } // namespace
@@ -110,7 +113,7 @@ TEST("termfarm session runs on the wasmtime sandbox and replays bit for bit") {
 
     const ResponseEnvelope& inspected = live.domain(0, "farm.inspect");
     CHECK(inspected.status == OutcomeStatus::Applied);
-    std::uint32_t starting_coins = view_of(inspected).get_u32(0, "coins").value_or(0);
+    std::uint32_t starting_coins = view_of(inspected).coins;
     CHECK(starting_coins > 0);
     CHECK(inspected.next_event_tick.has_value()); // the market rotation is scheduled
 
@@ -118,7 +121,7 @@ TEST("termfarm session runs on the wasmtime sandbox and replays bit for bit") {
     CHECK(!seed.empty());
     const ResponseEnvelope& bought = live.domain(1, "market.buy", buy_payload(seed, 2));
     CHECK(bought.status == OutcomeStatus::Applied);
-    CHECK(view_of(bought).get_u32(0, "coins").value_or(starting_coins) < starting_coins);
+    CHECK(view_of(bought).coins < starting_coins);
 
     const ResponseEnvelope& planted = live.domain(2, "farm.plant", plant_payload(seed));
     CHECK(planted.status == OutcomeStatus::Applied);
@@ -131,7 +134,7 @@ TEST("termfarm session runs on the wasmtime sandbox and replays bit for bit") {
 
     const ResponseEnvelope& harvested = live.domain(200'000, "farm.harvest");
     CHECK(harvested.status == OutcomeStatus::Applied);
-    CHECK(view_of(harvested).get_u32(0, "total_crops").value_or(0) > 0);
+    CHECK(view_of(harvested).total_crops > 0);
 
     const ResponseEnvelope& sold = live.domain(200'001, "inventory.sell");
     CHECK(sold.status == OutcomeStatus::Applied);
@@ -235,9 +238,9 @@ void check_golden_transcript(std::shared_ptr<GameComponentSandboxFactory> factor
     for (auto& cmd : catalog->create_bootstrap_static_data_commands()) h.send(0, cmd);
 
     const ResponseEnvelope& inspected = h.domain(0, "farm.inspect");
-    CHECK_EQ(view_of(inspected).get_u32(0, "coins").value_or(0), 150u);
-    CHECK_EQ(view_of(inspected).get_u32(0, "total_plots").value_or(0), 3u);
-    CHECK_EQ(view_of(inspected).get_u32(0, "crop_catalog_size").value_or(0), 13u);
+    CHECK_EQ(view_of(inspected).coins, 150u);
+    CHECK_EQ(view_of(inspected).total_plots, 3u);
+    CHECK_EQ(view_of(inspected).crop_catalog_size, 13u);
     CHECK_EQ(inspected.next_event_tick.value_or(0), 14'400u);
     CHECK_EQ(inspected.post_state_digest->to_hex(), "639ecef63173430824e90e46bf47e7643492b3025c2a7c75781b0adde270bf03");
 
@@ -255,7 +258,7 @@ void check_golden_transcript(std::shared_ptr<GameComponentSandboxFactory> factor
     CHECK_EQ(h.responses.back().post_state_digest->to_hex(),
              "51703d3623bff732a56c97519b92c0676929ff9d69ddeae7e9f7e8e3dca93939");
     CHECK_EQ(h.sequencer.rolling_transcript_digest().to_hex(),
-             "997dedd0552b0151b8a0e1a792a4e2a1f6cce639674d98a8cb26db5456b303c2");
+             "f278ce7a692841d0b8fb15d213fe37d1e688cb5726ee92ea804a214ef43c8af6");
 }
 
 TEST("termfarm transcript matches the Rust runtime (native component sandbox)") {
@@ -284,8 +287,8 @@ TEST("termfarm2, a multi-module component, runs on the native component sandbox 
         CHECK(h.sequencer.state() == SequencerState::Active);
         const ResponseEnvelope& inspected = h.domain(0, "farm.inspect");
         CHECK(inspected.status == OutcomeStatus::Applied);
-        CHECK_EQ(view_of(inspected).get_u32(0, "coins").value_or(0), 150u);
-        CHECK_EQ(view_of(inspected).get_u32(0, "total_plots").value_or(0), 3u);
+        CHECK_EQ(view_of(inspected).coins, 150u);
+        CHECK_EQ(view_of(inspected).total_plots, 3u);
         h.send(100'000, AdvanceClockCmd{});
         CHECK(h.sequencer.state() == SequencerState::Active);
     }

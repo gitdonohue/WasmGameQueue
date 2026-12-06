@@ -31,7 +31,7 @@ The game data that crosses the WIT boundary inside `structured-value` arenas is 
 | `model/TermFarm.Model.generated.cs` (`TermFarm.Model` project) | The .NET clients |
 | `frontend/cpp/src/model.generated.hpp` | The C++ client |
 
-The component still exports only `wasm-game-queue:core/guest-logic`, and the encoded bytes are the same as the earlier hand-written code, so recordings, saves and the static data packs are unchanged. After editing the WIT, run `build-models.bat` (or `pwsh model/generate.ps1`), then `build-gamelogic.bat`. The model is the same as [`termfarm2`](../termfarm2/model/termfarm2.wit)'s, so both guests stay interchangeable.
+The component still exports only `wasm-game-queue:core/guest-logic` and `wit/game-queue.wit` is unchanged. `generate.ps1` passes `--binary`, so every record is a tightly packed binary blob (no field names on the wire) carried as the single `bytes-val` node of its `structured-value`; the layout is described in the [generator README](../../tools/wit-model-gen/README.md#binary-encoding---binary). The static data packs are about 6x smaller (the crops pack went from 1,817 to 241 bytes). The encoding is positional, so the guest, the clients and the data packs must be regenerated and rebuilt together, and `.wgqi` archives recorded before this change no longer decode. The guest's own `structured-state` snapshot is not part of the model and keeps its keyed encoding. After editing the WIT, run `build-models.bat` (or `pwsh model/generate.ps1`), then `build-gamelogic.bat`. The model is the same as [`termfarm2`](../termfarm2/model/termfarm2.wit)'s, so both guests stay interchangeable.
 
 ## Quick Start
 

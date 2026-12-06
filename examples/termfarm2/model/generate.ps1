@@ -10,6 +10,7 @@ $generator = Join-Path $PSScriptRoot "../../../tools/wit-model-gen/Cargo.toml"
 
 $arguments = @(
     (Join-Path $PSScriptRoot "termfarm2.wit"),
+    "--binary",
     "--rust", (Join-Path $root "frontend/rust/crates/client/src/model.generated.rs"),
     "--rust-protocol", "wasm_game_queue_runtime::protocol",
     "--csharp-guest", (Join-Path $root "gamelogic/logic/TermFarm2.Model.generated.cs"),

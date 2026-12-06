@@ -2,7 +2,8 @@
 pub mod model;
 
 use model::{CropCatalog, CropDef, EconomyConfig};
-use wasm_game_queue_packager::{DataLoadMode, DataPack, encode_payload};
+use wasm_game_queue_protocol::StructuredValue;
+use wasm_game_queue_packager::{DataLoadMode, DataPack, encode_value};
 
 pub const GAME_ID: &str = "termfarm";
 pub const CROPS_NAMESPACE: &str = "termfarm.crops";
@@ -63,14 +64,14 @@ pub fn harvest_festival_overlay_crops() -> Vec<CropDef> {
     ]
 }
 
-fn catalog(crops: Vec<CropDef>) -> model::Tree {
-    CropCatalog { crops }.to_value_tree()
+fn catalog(crops: Vec<CropDef>) -> StructuredValue {
+    CropCatalog { crops }.to_structured_value()
 }
 
 /// Returns the ordered bootstrap static data packs loaded at session genesis.
 pub fn build_bootstrap_packs() -> Vec<DataPack> {
-    let (econ_bytes, econ_sha) = encode_payload(base_economy().to_value_tree());
-    let (crops_bytes, crops_sha) = encode_payload(catalog(base_crops()));
+    let (econ_bytes, econ_sha) = encode_value(&base_economy().to_structured_value());
+    let (crops_bytes, crops_sha) = encode_value(&catalog(base_crops()));
 
     vec![
         DataPack {
@@ -102,7 +103,7 @@ pub fn build_bootstrap_packs() -> Vec<DataPack> {
 
 /// Returns optional live-ops overlay static data packs available mid-session.
 pub fn build_live_ops_overlays() -> Vec<DataPack> {
-    let (fest_bytes, fest_sha) = encode_payload(catalog(harvest_festival_overlay_crops()));
+    let (fest_bytes, fest_sha) = encode_value(&catalog(harvest_festival_overlay_crops()));
 
     vec![DataPack {
         id: "harvest-festival",

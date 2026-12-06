@@ -11,7 +11,7 @@ $wit = Join-Path $PSScriptRoot "termfarm.wit"
 
 function Invoke-Generator([string[]]$arguments) {
     if ($Check) { $arguments += "--check" }
-    cargo run --quiet --release --manifest-path $generator -- $wit @arguments
+    cargo run --quiet --release --manifest-path $generator -- $wit "--binary" @arguments
     if ($LASTEXITCODE -ne 0) { throw "wit-model-gen failed" }
 }
 

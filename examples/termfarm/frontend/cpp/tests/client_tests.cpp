@@ -28,6 +28,16 @@ std::shared_ptr<wgq::GameComponentSandboxFactory> shared_factory() {
     return factory;
 }
 
+std::vector<std::uint8_t> bytes(std::initializer_list<int> values) {
+    return std::vector<std::uint8_t>(values.begin(), values.end());
+}
+
+// The encoded bytes of a payload (one bytes node).
+std::vector<std::uint8_t> packed(const wgq::StructuredValue& value) {
+    CHECK_EQ(value.nodes.size(), 1u);
+    return value.nodes.at(0).scalar.bytes;
+}
+
 } // namespace
 
 TEST("format_duration matches the other clients") {
@@ -47,19 +57,15 @@ TEST("commands encode like the generated Rust model") {
 
     Command buy = Command::market_buy(MarketBuy{"wheat", 5});
     CHECK_EQ(buy.kind(), "market.buy");
-    wgq::StructuredValue buy_payload = buy.payload();
-    CHECK_EQ(buy_payload.get_str(0, "seed_id").value_or(""), "wheat");
-    CHECK_EQ(buy_payload.get_u32(0, "amount").value_or(0), 5u);
-
-    CHECK(!Command::farm_plant(FarmPlant{"corn", std::nullopt}).payload().get_field(0, "plot_index").has_value());
-    CHECK_EQ(Command::farm_plant(FarmPlant{"corn", 2}).payload().get_u32(0, "plot_index").value_or(9), 2u);
+    // Payloads are tightly packed: a presence byte, then the fields in declaration order.
+    CHECK(packed(buy.payload()) == bytes({0x01, 0x05, 'w', 'h', 'e', 'a', 't', 0x05}));
+    CHECK(packed(Command::farm_plant(FarmPlant{"corn", std::nullopt}).payload()) == bytes({0x00, 0x04, 'c', 'o', 'r', 'n'}));
+    CHECK(packed(Command::farm_plant(FarmPlant{"corn", 2}).payload()) == bytes({0x01, 0x04, 'c', 'o', 'r', 'n', 0x02}));
 
     InventorySell sell;
     sell.crop_id = "wheat";
     sell.amount = 3;
-    wgq::StructuredValue sell_payload = Command::inventory_sell(sell).payload();
-    CHECK_EQ(sell_payload.get_str(0, "crop_id").value_or(""), "wheat");
-    CHECK_EQ(sell_payload.get_u32(0, "amount").value_or(0), 3u);
+    CHECK(packed(Command::inventory_sell(sell).payload()) == bytes({0x03, 0x05, 'w', 'h', 'e', 'a', 't', 0x03}));
 
     // Commands round trip through kind + payload.
     CHECK(Command::decode(buy.kind(), buy.payload()) == buy);

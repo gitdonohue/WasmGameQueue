@@ -16,7 +16,7 @@
 
 use std::{env, fs, path::Path};
 
-use wasm_game_queue_protocol::{CanonicalHasher, ValueTree, WireCodec};
+use wasm_game_queue_protocol::{CanonicalHasher, StructuredValue, ValueTree, WireCodec};
 use wit_component::ComponentEncoder;
 
 pub use wasm_game_queue_protocol::DataLoadMode;
@@ -38,10 +38,14 @@ pub struct DataPack {
 
 /// Encodes a tree as a canonical `WGQV` payload and returns it with its `WGQ-VAL` digest (hex).
 pub fn encode_payload(tree: ValueTree) -> (Vec<u8>, String) {
-    let value = tree.build();
+    encode_value(&tree.build())
+}
+
+/// Encodes a structured value as a canonical `WGQV` payload and returns it with its `WGQ-VAL` digest (hex).
+pub fn encode_value(value: &StructuredValue) -> (Vec<u8>, String) {
     (
-        WireCodec::encode_structured_value_payload(&value),
-        CanonicalHasher::hash_structured_value(&value).to_hex(),
+        WireCodec::encode_structured_value_payload(value),
+        CanonicalHasher::hash_structured_value(value).to_hex(),
     )
 }
 

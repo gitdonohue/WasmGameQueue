@@ -14,6 +14,7 @@ namespace termfarm {
 
 using model::Command;
 using model::CropStackView;
+using model::Event;
 using model::FarmHarvest;
 using model::FarmPlant;
 using model::FarmView;

@@ -16,7 +16,7 @@ use wasm_game_queue_runtime::{
 #[cfg(feature = "wasmtime")]
 use wasm_game_queue_runtime::WasmtimeComponentSandboxFactory;
 
-use crate::model::{Command, FarmHarvest, FarmPlant, FarmView, InventorySell, MarketBuy};
+use crate::model::{Command, Event, FarmHarvest, FarmPlant, FarmView, InventorySell, MarketBuy};
 use crate::models::{QueueActivityEntry, ServerValidationReport};
 
 /// The sandbox the controller runs the game logic in: Wasmtime natively, the browser's engine on the web.
@@ -616,9 +616,17 @@ fn extract_event_messages(resp: &ResponseEnvelope) -> Vec<String> {
     resp.scheduled_steps
         .iter()
         .flat_map(|step| step.events.iter())
-        .filter_map(|ev| ev.payload.get_str(0, "message"))
+        .filter_map(|ev| Event::decode(&ev.event_kind, &ev.payload).ok())
+        .map(|event| match event {
+            Event::SeedBought(e) => e.message,
+            Event::MarketRotated(e) => e.message,
+            Event::CropPlanted(e) => e.message,
+            Event::CropHarvested(e) => e.message,
+            Event::CropSold(e) => e.message,
+            Event::PlotPurchased(e) => e.message,
+            Event::CropMatured(e) => e.message,
+        })
         .filter(|m| !m.is_empty())
-        .map(str::to_string)
         .collect()
 }
 

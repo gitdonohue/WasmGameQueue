@@ -5,11 +5,16 @@ use crate::model::{Field, Item, Model, Record, Ty, Variant, pascal, snake};
 use std::fmt::Write;
 
 pub struct CppOptions {
+    /// Schema-driven binary encoding instead of keyed `structured-value` mappings.
+    pub binary: bool,
     pub namespace: String,
     pub source: String,
 }
 
 pub fn emit(model: &Model, opts: &CppOptions) -> String {
+    if opts.binary {
+        return crate::cpp_bin::emit(model, opts);
+    }
     let mut out = String::new();
     let _ = write!(
         out,
@@ -85,7 +90,7 @@ auto read_list(const wgq::StructuredValue& v, std::uint32_t i, std::string_view 
         out.push('\n');
         match item {
             Item::Record(r) => record(&mut out, r),
-            Item::Variant(v) => variant(&mut out, v),
+            Item::Variant(v) => variant(&mut out, v, false),
         }
     }
     let _ = writeln!(out, "\n}} // namespace {}", opts.namespace);
@@ -93,7 +98,7 @@ auto read_list(const wgq::StructuredValue& v, std::uint32_t i, std::string_view 
 }
 
 /// Records come before the records and variants that hold them, because C++ needs complete types.
-fn ordered(model: &Model) -> Vec<&Item> {
+pub(crate) fn ordered(model: &Model) -> Vec<&Item> {
     fn deps(item: &Item) -> Vec<String> {
         fn of_ty(ty: &Ty, out: &mut Vec<String>) {
             match ty {
@@ -145,7 +150,7 @@ fn ordered(model: &Model) -> Vec<&Item> {
     out
 }
 
-fn docs(out: &mut String, docs: &Option<String>, indent: &str) {
+pub(crate) fn docs(out: &mut String, docs: &Option<String>, indent: &str) {
     if let Some(docs) = docs {
         for line in docs.lines() {
             let _ = writeln!(
@@ -157,7 +162,7 @@ fn docs(out: &mut String, docs: &Option<String>, indent: &str) {
     }
 }
 
-fn ident(name: &str) -> String {
+pub(crate) fn ident(name: &str) -> String {
     let s = snake(name);
     const KEYWORDS: &[&str] = &[
         "alignas", "alignof", "and", "asm", "auto", "bool", "break", "case", "catch", "char",
@@ -176,7 +181,7 @@ fn ident(name: &str) -> String {
     }
 }
 
-fn cpp_ty(ty: &Ty) -> String {
+pub(crate) fn cpp_ty(ty: &Ty) -> String {
     match ty {
         Ty::Bool => "bool".into(),
         Ty::U32 => "std::uint32_t".into(),
@@ -331,7 +336,7 @@ fn record(out: &mut String, r: &Record) {
     let _ = writeln!(out, "}};");
 }
 
-fn variant(out: &mut String, v: &Variant) {
+pub(crate) fn variant(out: &mut String, v: &Variant, binary: bool) {
     let name = pascal(&v.name);
     let mut payload_types: Vec<String> = Vec::new();
     for c in &v.cases {
@@ -418,9 +423,15 @@ fn variant(out: &mut String, v: &Variant) {
     for c in &v.cases {
         match &c.payload {
             Some(p) => {
+                let expr = if binary {
+                    "to_structured_value()"
+                } else {
+                    "to_value_tree()"
+                };
+                let wrap = if binary { "" } else { "detail::envelope" };
                 let _ = writeln!(
                     out,
-                    "        case Case::{}: return detail::envelope(std::get<{}>(payload_).to_value_tree());",
+                    "        case Case::{}: return {wrap}(std::get<{}>(payload_).{expr});",
                     pascal(&c.name),
                     pascal(p)
                 );
