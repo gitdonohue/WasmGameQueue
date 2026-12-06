@@ -9,7 +9,9 @@ const ready = (async () => {
   await init();
   const base = new URL('./artifacts/', self.location.href);
   const fetchBytes = async (path) => {
-    const res = await fetch(new URL(path, base));
+    // Revalidate on every load: a cached artifact from an older build speaks an older wire format
+    // than this build's client and would make the session fail to decode the guest's responses.
+    const res = await fetch(new URL(path, base), { cache: 'no-cache' });
     if (!res.ok) throw new Error(`Could not download artifact ${path} (${res.status})`);
     return new Uint8Array(await res.arrayBuffer());
   };

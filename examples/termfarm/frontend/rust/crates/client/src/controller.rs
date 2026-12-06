@@ -168,6 +168,9 @@ pub struct SessionController {
     pub current_farm: FarmView,
     pub display_tick: u64,
     pub total_autonomous_event_steps: usize,
+    /// Set when the guest returned a farm view that does not match the model (a guest built for a
+    /// different model version); the session cannot continue until it is reset.
+    model_error: Option<String>,
     pub last_snapshot_digest: Option<Sha256Digest>,
 }
 
@@ -203,6 +206,7 @@ impl SessionController {
             current_farm: FarmView::default(),
             display_tick: 0,
             total_autonomous_event_steps: 0,
+            model_error: None,
             last_snapshot_digest: None,
         }
     }
@@ -401,6 +405,14 @@ impl SessionController {
         for cmd in &decoded.commands {
             self.display_tick = cmd.logical_tick;
             let resp = self.execute_and_record(cmd.clone());
+            if let Some(error) = self.model_error.take() {
+                self.reset_sequencer();
+                return Err(format!(
+                    "Failed to replay saved command #{} ({}): {error}",
+                    cmd.sequence,
+                    describe_command(&cmd.command)
+                ));
+            }
             if self.sequencer.state() == SequencerState::Faulted {
                 let detail = describe_response(&resp);
                 self.reset_sequencer();
@@ -520,6 +532,7 @@ impl SessionController {
         self.imported_artifacts.clear();
         self.current_farm = FarmView::default();
         self.total_autonomous_event_steps = 0;
+        self.model_error = None;
         self.display_tick = 0;
         self.last_snapshot_digest = None;
 
@@ -561,9 +574,14 @@ impl SessionController {
 
         if response.status == OutcomeStatus::Applied {
             if let ResponsePayload::DomainApplied { response: view, .. } = &response.payload {
-                self.current_farm = FarmView::decode(view).unwrap_or_else(|err| {
-                    panic!("the guest returned a farm view that does not match model/termfarm.wit: {err}")
-                });
+                match FarmView::decode(view) {
+                    Ok(farm) => self.current_farm = farm,
+                    Err(err) => {
+                        self.model_error = Some(format!(
+                            "the guest returned a farm view that does not match model/termfarm.wit (is it from a different game version?): {err}"
+                        ));
+                    }
+                }
             }
         }
 
@@ -588,6 +606,9 @@ impl SessionController {
     }
 
     fn summarize_domain_outcome(&self, resp: &ResponseEnvelope) -> (bool, String) {
+        if let Some(error) = &self.model_error {
+            return (false, error.clone());
+        }
         if resp.status == OutcomeStatus::Applied {
             let msg = &self.current_farm.action_message;
             return (true, if msg.is_empty() { "Applied.".to_string() } else { msg.clone() });
