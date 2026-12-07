@@ -75,6 +75,15 @@ replay.loadArchive(archive);
 assert.deepEqual(view(replay), view(game));
 assert.equal(JSON.parse(replay.state()).transcript, state(game).transcript);
 
+// The compact server upload carries commands only and replays against the trusted catalog.
+const upload = game.exportUpload();
+assert.ok(upload.length > 0 && upload.length < archive.length);
+const uploadReplay = new BosWarsWeb(files);
+uploadReplay.loadUpload(upload);
+assert.equal(JSON.parse(uploadReplay.state()).stateDigest, state(game).stateDigest);
+assert.equal(JSON.parse(uploadReplay.state()).transcript, state(game).transcript);
+assert.equal(ok(uploadReplay.validate()).ok, true);
+
 // A second session proves unit moves and oil derricks on the browser runtime.
 const oilGame = new BosWarsWeb(files);
 oilGame.newSession(777n);

@@ -222,8 +222,14 @@ main { padding: 12px 20px 18px; }
 .facts { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 4px 10px; margin: 0; font-size: 11.5px; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; font-family: var(--mono); font-size: 10.5px; overflow-wrap: anywhere; }
+.transfer-actions { margin-bottom: 9px; }
+.transfer-actions button { flex: 1 1 auto; justify-content: center; }
 .validation { border: 1px solid #466136; background: #1b2417; border-radius: 4px; padding: 9px 10px; margin-bottom: 8px; font-size: 12px; line-height: 1.5; }
 .validation.bad { border-color: #6b3933; background: #271615; }
+.divergence {
+  border: 1px solid var(--red); background: #3a1714; color: #ffd5cc; border-radius: 4px;
+  padding: 8px 10px; margin-bottom: 8px; font-weight: 600; letter-spacing: 0.04em;
+}
 .validation .mono { font-family: var(--mono); font-size: 10px; color: var(--muted); }
 .overlay-list { display: grid; gap: 6px; }
 .overlay-row { display: flex; gap: 8px; align-items: center; padding: 6px; border: 1px solid var(--line); border-radius: 4px; background: #151811; }

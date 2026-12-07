@@ -106,6 +106,47 @@ fn genesis_harvest_train_wave_and_validation() {
 }
 
 #[test]
+fn compact_upload_has_no_artifacts_and_replays_on_the_trusted_catalog() {
+    use boswars_client::runtime::protocol::{QueueCommandPayload, WireCodec};
+
+    let mut c = controller();
+    c.start_new_session(99, "test");
+    c.fast_forward(25);
+    let upload = c.export_server_upload();
+    let decoded = WireCodec::decode_command_queue(&upload, 262_144).expect("upload decodes");
+    assert!(
+        decoded.bundled_artifacts.is_empty(),
+        "server uploads must not bundle artifacts"
+    );
+    let advance_ticks = decoded
+        .commands
+        .iter()
+        .filter(|cmd| matches!(cmd.command, QueueCommandPayload::AdvanceClock))
+        .count();
+    assert!(
+        advance_ticks >= 25,
+        "one AdvanceClock must be recorded per simulation tick (found {advance_ticks})"
+    );
+
+    let archive = c.export_portable_replay_archive();
+    let decoded_archive = WireCodec::decode_command_queue(&archive, 262_144).expect("archive decodes");
+    assert!(!decoded_archive.bundled_artifacts.is_empty());
+    assert!(archive.len() > upload.len());
+
+    let mut replay = controller();
+    replay.load_server_upload(&upload).expect("trusted replay");
+    assert_eq!(replay.current_state_digest(), c.current_state_digest());
+    assert_eq!(
+        replay.rolling_transcript_digest(),
+        c.rolling_transcript_digest()
+    );
+    assert_eq!(replay.command_count(), c.command_count());
+
+    let mut wrong = controller();
+    assert!(wrong.load_server_upload(&archive).is_err());
+}
+
+#[test]
 fn oil_derrick_must_be_built_on_an_oil_field_and_pumps() {
     let mut c = controller();
     c.start_new_session(1234, "test");

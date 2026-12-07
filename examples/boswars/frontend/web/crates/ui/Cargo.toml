@@ -9,7 +9,6 @@ description = "BosWars browser front-end: isometric canvas UI written in Rust"
 crate-type = ["cdylib"]
 
 [dependencies]
-base64 = "0.22"
 boswars-model = { path = "../model" }
 console_error_panic_hook = "0.1"
 js-sys = "0.3"
@@ -20,7 +19,8 @@ wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
     "Blob", "BlobPropertyBag", "CanvasRenderingContext2d", "Document", "DomRect", "Element",
     "Event", "EventTarget", "File", "FileList", "HtmlAnchorElement", "HtmlCanvasElement",
-    "HtmlElement", "HtmlInputElement", "KeyboardEvent", "MessageEvent", "MouseEvent",
-    "NodeList", "Performance", "Storage", "Url", "WheelEvent", "Window", "Worker",
-    "WorkerOptions", "WorkerType", "console",
+    "HtmlElement", "HtmlInputElement", "IdbDatabase", "IdbFactory", "IdbObjectStore",
+    "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode",
+    "KeyboardEvent", "MessageEvent", "MouseEvent", "NodeList", "Performance", "Url",
+    "WheelEvent", "Window", "Worker", "WorkerOptions", "WorkerType", "console",
 ] }

@@ -13,6 +13,9 @@ Two Rust WASM modules are built here:
 pwsh build.ps1
 python -m http.server -d dist 8000
 node tests/smoke.mjs
+node tests/crosscheck.mjs <native-soak-run-dir>
 ```
+
+Autosave uses IndexedDB (`boswars-web` / `sessions` / `autosave`), not localStorage; explicit archive export/import remains the portable path. The Queue & validation page exposes archive and compact-upload sizes, replay time, hashes and a prominent divergence warning. `tests/crosscheck.mjs` replays a native `boswars-tools soak` upload on the browser runtime and compares state/transcript hashes.
 
 The build needs the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` at the version in `Cargo.lock` (on `PATH` or in `WASM_BINDGEN`). See the [example README](../../README.md) for the game rules, model generation and the full test suite.

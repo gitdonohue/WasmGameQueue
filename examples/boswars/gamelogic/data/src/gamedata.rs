@@ -210,6 +210,16 @@ pub fn oil_rush_balance() -> BalanceConfig {
     }
 }
 
+/// Stress-test/training overlay: disable the scheduled enemy waves after genesis so a session can
+/// run long enough to exercise next-event horizon jumps with no guest calls between clocks.
+pub fn ceasefire_balance() -> BalanceConfig {
+    BalanceConfig {
+        wave_interval_ticks: Some(0),
+        first_wave_tick: Some(0),
+        ..BalanceConfig::default()
+    }
+}
+
 fn units_pack(units: Vec<UnitDef>) -> StructuredValue {
     UnitCatalog { units }.to_structured_value()
 }
@@ -267,6 +277,8 @@ pub fn build_live_ops_overlays() -> Vec<DataPack> {
     let (units_bytes, units_sha) = encode_value(&units_pack(veteran_units()));
     let (buildings_bytes, buildings_sha) = encode_value(&buildings_pack(fortified_buildings()));
     let (oil_bytes, oil_sha) = encode_value(&oil_rush_balance().to_structured_value());
+    let (ceasefire_bytes, ceasefire_sha) =
+        encode_value(&ceasefire_balance().to_structured_value());
 
     vec![
         DataPack {
@@ -305,6 +317,18 @@ pub fn build_live_ops_overlays() -> Vec<DataPack> {
             payload_bytes: oil_bytes,
             sha256_hex: oil_sha,
         },
+        DataPack {
+            id: "ceasefire",
+            title: "Training Ceasefire",
+            icon: "🕊",
+            applied_message: "Live-Ops: Enemy waves suspended for this session.",
+            namespace: BALANCE_NAMESPACE,
+            schema_version: (1, 2, 0),
+            mode: DataLoadMode::Overlay,
+            relative_file: "data/boswars.balance.ceasefire.v1.2.0.wgqv",
+            payload_bytes: ceasefire_bytes,
+            sha256_hex: ceasefire_sha,
+        },
     ]
 }
 
@@ -338,7 +362,7 @@ mod tests {
             assert_eq!(x.sha256_hex, y.sha256_hex);
             assert_eq!(x.sha256_hex.len(), 64);
         }
-        assert_eq!(build_live_ops_overlays().len(), 3);
+        assert_eq!(build_live_ops_overlays().len(), 4);
     }
 }
 

@@ -35,8 +35,15 @@ pub const ACTOR_ID: &str = "commander";
 pub const MAX_ARENA_NODES: u32 = 262_144;
 pub const TICKS_PER_SECOND: u64 = 10;
 
+pub const FUEL_PER_CALL: u64 = 200_000_000;
+
 pub fn execution_profile() -> ExecutionProfile {
-    ExecutionProfile::default()
+    ExecutionProfile {
+        // Long RTS sessions produce large views and state hashes. The profile is recorded in the
+        // InitSession command, so native validation and browser replay use the same budget.
+        fuel_per_call: Some(FUEL_PER_CALL),
+        ..ExecutionProfile::default()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -223,6 +230,25 @@ impl SessionController {
         &self.recorded_commands
     }
 
+    pub fn command_count(&self) -> usize {
+        self.recorded_commands.len()
+    }
+
+    /// The digest of the latest post-command state reported by the sequencer.
+    pub fn current_state_digest(&self) -> Sha256Digest {
+        self.recorded_responses
+            .iter()
+            .rev()
+            .find_map(|r| r.post_state_digest)
+            .unwrap_or(Sha256Digest::ZERO)
+    }
+
+    /// Compact server upload: command envelopes only, with no bundled artifacts. The validator
+    /// must resolve every logic and static-data digest against its own trusted catalog.
+    pub fn export_server_upload(&self) -> Vec<u8> {
+        WireCodec::encode_command_queue(&self.recorded_commands, None)
+    }
+
     pub fn recorded_responses(&self) -> &[ResponseEnvelope] {
         &self.recorded_responses
     }
@@ -286,17 +312,25 @@ impl SessionController {
         self.inspect(0);
     }
 
-    /// Advances the display clock. The guest is called only when its event horizon is due.
+    /// Advances the logical clock by exactly one tick and always records one `AdvanceClock`
+    /// command. The guest is still called only when its event horizon is due.
+    pub fn advance_tick(&mut self) -> Vec<String> {
+        self.display_tick = self.display_tick.saturating_add(1);
+        let tick = self.display_tick;
+        let advance = self.dispatch(tick, QueueCommandPayload::AdvanceClock);
+        let notes = extract_notes(&advance);
+        if !advance.scheduled_steps.is_empty() {
+            // Refresh the presentation view only when the guest actually stepped events.
+            self.inspect(tick);
+        }
+        notes
+    }
+
+    /// Advances one tick at a time so every simulation tick remains in the queue.
     pub fn tick_real_time(&mut self, delta_ticks: u64) -> Vec<String> {
-        self.display_tick = self.display_tick.saturating_add(delta_ticks);
         let mut notes = Vec::new();
-        if let Some(due) = self.sequencer.next_event_tick() {
-            if self.display_tick >= due {
-                let tick = self.display_tick;
-                let advance = self.dispatch(tick, QueueCommandPayload::AdvanceClock);
-                notes.extend(extract_notes(&advance));
-                self.inspect(tick);
-            }
+        for _ in 0..delta_ticks {
+            notes.extend(self.advance_tick());
         }
         notes
     }
@@ -485,8 +519,51 @@ impl SessionController {
         Ok(())
     }
 
+    /// Replays a compact server upload against this session's trusted catalog. Bundled artifacts
+    /// are rejected: the server must resolve every digest from its own catalog.
+    pub fn load_server_upload(&mut self, upload: &[u8]) -> Result<(), String> {
+        let decoded = WireCodec::decode_command_queue(upload, MAX_ARENA_NODES)
+            .map_err(|e| format!("Invalid server upload: {e}"))?;
+        if !decoded.bundled_artifacts.is_empty() {
+            return Err(format!(
+                "A server upload must not bundle artifacts (found {}).",
+                decoded.bundled_artifacts.len()
+            ));
+        }
+        self.reset_sequencer();
+        for cmd in &decoded.commands {
+            self.display_tick = cmd.logical_tick;
+            let resp = self.execute_and_record(cmd.clone());
+            if let Some(error) = self.model_error.take() {
+                self.reset_sequencer();
+                return Err(format!(
+                    "Failed to replay upload command #{} ({}): {error}",
+                    cmd.sequence,
+                    describe_command(&cmd.command)
+                ));
+            }
+            if self.sequencer.state() == SequencerState::Faulted {
+                let detail = describe_response(&resp);
+                self.reset_sequencer();
+                return Err(format!(
+                    "Failed to replay upload command #{} ({}): {detail}",
+                    cmd.sequence,
+                    describe_command(&cmd.command)
+                ));
+            }
+        }
+        if self.sequencer.state() != SequencerState::Active {
+            let state = self.sequencer.state();
+            self.reset_sequencer();
+            return Err(format!(
+                "Upload did not reach Active sequencer state (state={state:?})."
+            ));
+        }
+        Ok(())
+    }
+
     pub fn validate_session_on_authoritative_server(&self) -> Result<ServerValidationReport, String> {
-        let upload = WireCodec::encode_command_queue(&self.recorded_commands, None);
+        let upload = self.export_server_upload();
         let decoded = WireCodec::decode_command_queue(&upload, MAX_ARENA_NODES)
             .map_err(|e| format!("Server could not decode upload: {e}"))?;
 
@@ -507,6 +584,10 @@ impl SessionController {
         let server_responses = server.process_queue(&decoded.commands);
         let elapsed = started.elapsed();
         let server_steps: usize = server_responses.iter().map(|r| r.scheduled_steps.len()).sum();
+        let autonomous_events: usize = server_responses
+            .iter()
+            .map(|r| r.scheduled_steps.iter().map(|s| s.events.len()).sum::<usize>())
+            .sum();
         let client_transcript = self.rolling_transcript_digest();
         let server_transcript = server.rolling_transcript_digest();
         let last_state = |responses: &[ResponseEnvelope]| {
@@ -538,9 +619,11 @@ impl SessionController {
         };
         Ok(ServerValidationReport {
             is_valid: valid,
+            upload_bytes: upload.len(),
             commands_replayed: server_responses.len(),
             elapsed_logical_ticks: self.display_tick,
             server_event_steps: server_steps,
+            autonomous_events,
             client_state_digest: client_state,
             server_state_digest: server_state,
             client_transcript_digest: client_transcript,
@@ -646,6 +729,10 @@ impl SessionController {
             stepped_events: response.scheduled_steps.len(),
             next_event_tick: response.next_event_tick,
         });
+        if self.activity_log.len() > 2_000 {
+            let excess = self.activity_log.len() - 2_000;
+            self.activity_log.drain(0..excess);
+        }
         self.recorded_commands.push(envelope);
         self.recorded_responses.push(response.clone());
         response

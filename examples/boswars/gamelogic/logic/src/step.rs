@@ -153,7 +153,7 @@ impl Sim {
             .saturating_add(self.wave.saturating_sub(1))
             .min(8);
         let tanks = if self.balance.wave_tanks_every > 0 {
-            self.wave / self.balance.wave_tanks_every
+            (self.wave / self.balance.wave_tanks_every).min(4)
         } else {
             0
         };

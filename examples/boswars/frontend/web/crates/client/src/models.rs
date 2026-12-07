@@ -18,9 +18,11 @@ pub struct QueueActivityEntry {
 #[derive(Clone, Debug)]
 pub struct ServerValidationReport {
     pub is_valid: bool,
+    pub upload_bytes: usize,
     pub commands_replayed: usize,
     pub elapsed_logical_ticks: u64,
     pub server_event_steps: usize,
+    pub autonomous_events: usize,
     pub client_state_digest: wasm_game_queue_runtime::protocol::Sha256Digest,
     pub server_state_digest: wasm_game_queue_runtime::protocol::Sha256Digest,
     pub client_transcript_digest: wasm_game_queue_runtime::protocol::Sha256Digest,

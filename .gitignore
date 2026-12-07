@@ -42,3 +42,4 @@ Thumbs.db
 
 # C++ runtime dependencies (fetched by runtimes/cpp/scripts/fetch-deps.ps1)
 runtimes/cpp/third_party/
+examples/boswars/.openchamber

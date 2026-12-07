@@ -8,7 +8,6 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
-use base64::Engine;
 use boswars_model::{BuildingView, GameView, UnitView};
 use js_sys::{Array, Math, Object, Reflect, Uint8Array};
 use serde_json::Value;
@@ -20,10 +19,11 @@ use web_sys::{
     Url, WheelEvent, Window, Worker, WorkerOptions, WorkerType,
 };
 
+use crate::idb;
 use crate::render::{self, Camera, DragBox, RenderInput, TerrainCache};
 
-const SAVE_KEY: &str = "boswars.wgqi.v1";
 const TICKS_PER_SECOND: f64 = 10.0;
+const AUTOSAVE_INTERVAL_MS: f64 = 10_000.0;
 
 #[derive(Clone, Debug)]
 enum Mode {
@@ -67,6 +67,8 @@ struct App {
     validation: Option<Value>,
     save_pending: bool,
     export_requested: bool,
+    last_archive_bytes: Option<usize>,
+    last_upload_bytes: Option<usize>,
     last_save: f64,
     last_minimap: f64,
     last_log: String,
@@ -130,6 +132,8 @@ impl App {
             validation: None,
             save_pending: false,
             export_requested: false,
+            last_archive_bytes: None,
+            last_upload_bytes: None,
             last_save: 0.0,
             last_minimap: 0.0,
             last_log: String::new(),
@@ -137,7 +141,7 @@ impl App {
             last_notice: String::new(),
         }));
         Self::wire(&app)?;
-        Self::send_init(&app);
+        Self::start_restore(&app);
         Self::animate(&app);
         Ok(app)
     }
@@ -288,12 +292,16 @@ impl App {
         Ok(())
     }
 
-    fn send_init(app: &Rc<RefCell<Self>>) {
-        let (worker, seed, archive) = {
-            let app = app.borrow();
-            let seed = (Math::random() * 4_294_967_295.0) as u64 + 1;
-            (app.worker.clone(), seed, load_archive(&app.window))
-        };
+    fn start_restore(app: &Rc<RefCell<Self>>) {
+        let window = app.borrow().window.clone();
+        let app = app.clone();
+        idb::load_autosave(&window, move |archive| {
+            app.borrow_mut().send_init(archive);
+        });
+    }
+
+    fn send_init(&mut self, archive: Option<Vec<u8>>) {
+        let seed = (Math::random() * 4_294_967_295.0) as u64 + 1;
         let message = Object::new();
         let _ = Reflect::set(&message, &"type".into(), &"init".into());
         let _ = Reflect::set(&message, &"seed".into(), &JsValue::from_f64(seed as f64));
@@ -302,7 +310,7 @@ impl App {
             None => JsValue::NULL,
         };
         let _ = Reflect::set(&message, &"archive".into(), &archive_value);
-        let _ = worker.post_message(&message);
+        let _ = self.worker.post_message(&message);
     }
 
     fn animate(app: &Rc<RefCell<Self>>) {
@@ -327,7 +335,7 @@ impl App {
 
     fn frame(&mut self, time: f64) {
         self.update_canvas_size();
-        if self.started && time - self.last_save > 20_000.0 && !self.save_pending {
+        if self.started && time - self.last_save > AUTOSAVE_INTERVAL_MS && !self.save_pending {
             self.last_save = time;
             self.request_save();
         }
@@ -454,7 +462,8 @@ impl App {
                 if kind == "started" {
                     self.started = true;
                     self.epoch += 1;
-                    self.last_save = self.window.performance().map(|p| p.now()).unwrap_or(0.0);
+                    // Persist the first archive on the next frame; later saves are throttled.
+                    self.last_save = -AUTOSAVE_INTERVAL_MS;
                     let resumed = get_bool(&data, "resumed");
                     let error = get_string(&data, "error");
                     if self.view.as_ref().is_some_and(|v| v.phase != "playing") {
@@ -497,15 +506,32 @@ impl App {
             }
             "archive" => {
                 if let Some(bytes) = get_bytes(&data, "bytes") {
+                    self.last_archive_bytes = Some(bytes.len());
+                    idb::store_autosave(&self.window, &bytes);
                     if self.export_requested {
-                        download_archive(&bytes, "boswars-session.wgqi");
+                        download_bytes(&bytes, "boswars-session.wgqi");
                         self.export_requested = false;
-                        self.notice("Session exported as a portable .wgqi archive.", "success");
-                    } else {
-                        store_archive(&self.window, &bytes);
+                        self.notice(
+                            &format!(
+                                "Portable archive exported: {} commands, {} bytes.",
+                                j_u64(self.state.as_ref().unwrap_or(&Value::Null), "commands"),
+                                bytes.len()
+                            ),
+                            "success",
+                        );
                     }
                 }
                 self.save_pending = false;
+            }
+            "upload" => {
+                if let Some(bytes) = get_bytes(&data, "bytes") {
+                    self.last_upload_bytes = Some(bytes.len());
+                    download_bytes(&bytes, "boswars-upload.wgqi");
+                    self.notice(
+                        &format!("Compact server upload downloaded: {} bytes, no bundled artifacts.", bytes.len()),
+                        "success",
+                    );
+                }
             }
             _ => {}
         }
@@ -562,6 +588,9 @@ impl App {
                         .and_then(|m| m.as_str())
                         .unwrap_or("Validation finished.")
                         .to_string();
+                    if let Some(size) = v.get("uploadBytes").and_then(|n| n.as_u64()) {
+                        self.last_upload_bytes = Some(size as usize);
+                    }
                     self.validation = Some(v);
                     self.notice(&message, if ok { "success" } else { "error" });
                     self.set_tab("queue");
@@ -573,6 +602,9 @@ impl App {
                 self.camera_ready = false;
                 self.epoch += 1;
                 self.terrain = None;
+                self.validation = None;
+                self.last_upload_bytes = None;
+                self.last_archive_bytes = None;
                 self.set_running(true);
                 self.select_workers();
                 self.notice("A new sector. Workers selected; mine gold and build up.", "info");
@@ -583,6 +615,8 @@ impl App {
                 self.camera_ready = false;
                 self.epoch += 1;
                 self.terrain = None;
+                self.validation = None;
+                self.last_upload_bytes = None;
                 self.select_workers();
                 self.notice("Archive replayed on a fresh sequencer.", "success");
             }
@@ -850,6 +884,18 @@ impl App {
                 self.save_pending = true;
                 self.post_simple("exportArchive");
             }
+            "export-upload" => {
+                self.post_simple("exportUpload");
+            }
+            "import" => {
+                if let Some(input) = self
+                    .document
+                    .get_element_by_id("import")
+                    .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+                {
+                    input.click();
+                }
+            }
             "overlay" => {
                 let id = element.get_attribute("data-overlay").or_else(|| self.next_overlay());
                 if let Some(id) = id {
@@ -970,12 +1016,10 @@ impl App {
         let y1 = drag.start.1.max(drag.current.1);
         self.selection.clear();
         self.selected_resource = None;
-        for unit in &view.units {
+        for (unit, screen) in render::unit_screen_positions(camera, stage_w, stage_h, view) {
             if unit.owner != 0 {
                 continue;
             }
-            let world = render::tile_point(unit.x, unit.y);
-            let screen = render::screen_from_world(camera, stage_w, stage_h, world);
             if screen.0 >= x0 && screen.0 <= x1 && screen.1 >= y0 - 12.0 && screen.1 <= y1 + 10.0 {
                 self.selection.insert(unit.id);
             }
@@ -1041,9 +1085,12 @@ impl App {
     fn hit_test(&self, pos: (f64, f64)) -> Option<Hit> {
         let view = self.view.as_ref()?;
         let mut best: Option<(f64, u32)> = None;
-        for unit in &view.units {
-            let world = render::tile_point(unit.x, unit.y);
-            let screen = render::screen_from_world(self.camera, self.stage_width, self.stage_height, world);
+        for (unit, screen) in render::unit_screen_positions(
+            self.camera,
+            self.stage_width,
+            self.stage_height,
+            view,
+        ) {
             let distance = (screen.0 - pos.0).hypot(screen.1 - (pos.1 + 6.0));
             if distance < 20.0 * self.camera.zoom {
                 if best.is_none_or(|(d, _)| distance < d) {
@@ -1335,6 +1382,8 @@ impl App {
         self.selected_resource = None;
         self.mode = Mode::Normal;
         self.validation = None;
+        self.last_upload_bytes = None;
+        self.last_archive_bytes = None;
         self.notice("New battle started.", "info");
         self.refresh_ui();
     }
@@ -1748,6 +1797,7 @@ impl App {
             ("Autonomous steps", j_str(&state, "autonomousSteps")),
             ("Next event tick", j_string_or(&state, "nextEventTick", "none")),
             ("Logic digest", esc(&j_str(&state, "logicDigest"))),
+            ("State digest", esc(&j_str(&state, "stateDigest"))),
             ("Transcript", esc(&j_str(&state, "transcript"))),
             ("Last snapshot", esc(&j_string_or(&state, "lastSnapshot", "—"))),
             ("Static data", esc(&j_str_array(&state, "namespaces"))),
@@ -1758,6 +1808,49 @@ impl App {
             facts_html.push_str(&format!("<dt>{k}</dt><dd>{v}</dd>"));
         }
         set_html(&self.document, "facts", &facts_html);
+
+        let validation_metrics = self.validation.as_ref();
+        let metrics = [
+            ("Command envelopes", j_u64(state, "commands").to_string()),
+            ("Tick span", j_u64(state, "tick").to_string()),
+            ("Next event tick", j_string_or(state, "nextEventTick", "none")),
+            ("Last portable archive", format_size(self.last_archive_bytes)),
+            ("Last server upload", format_size(self.last_upload_bytes)),
+            (
+                "Last replay",
+                validation_metrics
+                    .and_then(|v| v.get("replayMs").and_then(|n| n.as_f64()))
+                    .map(|ms| format!("{ms:.1} ms"))
+                    .unwrap_or_else(|| "not run".to_string()),
+            ),
+            (
+                "Replayed commands",
+                validation_metrics
+                    .and_then(|v| v.get("commandsReplayed").and_then(|n| n.as_u64()))
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "—".to_string()),
+            ),
+            (
+                "Replay event steps",
+                validation_metrics
+                    .and_then(|v| v.get("serverEventSteps").and_then(|n| n.as_u64()))
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "—".to_string()),
+            ),
+            (
+                "Replay autonomous events",
+                validation_metrics
+                    .and_then(|v| v.get("autonomousEvents").and_then(|n| n.as_u64()))
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "—".to_string()),
+            ),
+            ("Autosave", "IndexedDB · sessions/autosave".to_string()),
+        ];
+        let mut metrics_html = String::new();
+        for (k, v) in metrics {
+            metrics_html.push_str(&format!("<dt>{k}</dt><dd>{v}</dd>"));
+        }
+        set_html(&self.document, "transfer-metrics", &metrics_html);
 
         let mut overlays = String::new();
         if let Some(list) = state.get("overlays").and_then(|v| v.as_array()) {
@@ -1783,7 +1876,13 @@ impl App {
         if let Some(v) = &self.validation {
             let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
             let message = v.get("message").and_then(|m| m.as_str()).unwrap_or("");
-            let mut html = format!("<b>{}</b>", esc(message));
+            let mut html = String::new();
+            if !ok {
+                html.push_str(
+                    "<div class=\"divergence\">⚠ STATE OR TRANSCRIPT DIVERGENCE — do not trust this session</div>",
+                );
+            }
+            html.push_str(&format!("<b>{}</b>", esc(message)));
             if let (Some(cs), Some(ss), Some(ct), Some(st)) = (
                 v.get("clientState").and_then(|x| x.as_str()),
                 v.get("serverState").and_then(|x| x.as_str()),
@@ -1791,11 +1890,11 @@ impl App {
                 v.get("serverTranscript").and_then(|x| x.as_str()),
             ) {
                 html.push_str(&format!(
-                    "<br><span class=\"mono\">client state {}… / server state {}…<br>client transcript {}… / server transcript {}…</span>",
-                    &cs[..cs.len().min(24)],
-                    &ss[..ss.len().min(24)],
-                    &ct[..ct.len().min(24)],
-                    &st[..st.len().min(24)]
+                    "<br><span class=\"mono\">client state {}<br>server state {}<br>client transcript {}<br>server transcript {}</span>",
+                    esc(cs),
+                    esc(ss),
+                    esc(ct),
+                    esc(st)
                 ));
             }
             set_validation(&self.document, &html, ok);
@@ -1952,6 +2051,15 @@ fn get_strings(value: &JsValue, key: &str) -> Vec<String> {
     array.iter().filter_map(|v| v.as_string()).collect()
 }
 
+fn format_size(bytes: Option<usize>) -> String {
+    match bytes {
+        None => "—".to_string(),
+        Some(n) if n < 1024 => format!("{n} B"),
+        Some(n) if n < 1024 * 1024 => format!("{:.1} KiB", n as f64 / 1024.0),
+        Some(n) => format!("{:.2} MiB", n as f64 / (1024.0 * 1024.0)),
+    }
+}
+
 fn esc(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -1989,18 +2097,6 @@ fn set_validation(document: &Document, html: &str, good: bool) {
     }
 }
 
-fn load_archive(window: &Window) -> Option<Vec<u8>> {
-    let storage = window.local_storage().ok().flatten()?;
-    let raw = storage.get_item(SAVE_KEY).ok().flatten()?;
-    base64::engine::general_purpose::STANDARD.decode(raw).ok()
-}
-
-fn store_archive(window: &Window, bytes: &[u8]) {
-    let Some(storage) = window.local_storage().ok().flatten() else { return };
-    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    let _ = storage.set_item(SAVE_KEY, &encoded);
-}
-
 #[wasm_bindgen(start)]
 pub fn start() {
     console_error_panic_hook::set_once();
@@ -2009,7 +2105,7 @@ pub fn start() {
     }
 }
 
-pub fn download_archive(bytes: &[u8], name: &str) {
+pub fn download_bytes(bytes: &[u8], name: &str) {
     let parts = Array::new();
     parts.push(&Uint8Array::from(bytes));
     let options = BlobPropertyBag::new();

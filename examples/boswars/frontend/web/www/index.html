@@ -51,9 +51,10 @@
       <button data-act="select-army" title="Select every combat unit [Ctrl+A]">🎖 Select army</button>
     </div>
     <div class="group right">
-      <button data-act="validate" class="accent" title="Replay the command queue on a fresh server sequencer [V]">✔ Validate</button>
+      <button data-act="validate" class="accent" title="Replay the command queue on a fresh server-style sequencer in this browser [V]">✔ Validate locally</button>
       <button data-act="snapshot" title="Write a deterministic checkpoint snapshot [C]">📸 Snapshot</button>
-      <button data-act="export" title="Download the session as a .wgqi archive">💾 Export</button>
+      <button data-act="export" title="Download the portable .wgqi archive with bundled artifacts">💾 Archive</button>
+      <button data-act="export-upload" title="Download the compact server upload: command envelopes only, no bundled artifacts">📡 Server upload</button>
       <label class="button" title="Replay a .wgqi archive">📂 Import<input id="import" type="file" accept=".wgqi" hidden></label>
       <button data-act="overlay" title="Apply the next live-ops static data overlay">⚡ Live-Ops</button>
       <button data-act="new" class="danger" title="Start a new battle [X]">New battle</button>
@@ -108,6 +109,17 @@
     <section class="panel">
       <div class="panel-title">SESSION FACTS</div>
       <dl id="facts" class="facts"></dl>
+    </section>
+    <section class="panel">
+      <div class="panel-title">SESSION TRANSFER</div>
+      <div class="group transfer-actions">
+        <button data-act="export">💾 Save archive</button>
+        <button data-act="export-upload">📡 Server upload</button>
+        <button data-act="import">📂 Import archive</button>
+        <button data-act="validate" class="accent">✔ Validate locally</button>
+      </div>
+      <dl id="transfer-metrics" class="facts"></dl>
+      <p class="hint">The portable archive bundles logic and static data for save/load. The compact server upload contains only command envelopes; a validator resolves every digest against its own trusted catalog. Autosave uses IndexedDB.</p>
     </section>
     <section class="panel">
       <div class="panel-title">LIVE-OPS STATIC DATA</div>

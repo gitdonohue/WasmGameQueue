@@ -5,6 +5,7 @@
 //! BosWars browser front-end. The canvas, HUD, input handling and worker protocol are Rust.
 
 mod app;
+mod idb;
 mod render;
 
 pub use app::start;

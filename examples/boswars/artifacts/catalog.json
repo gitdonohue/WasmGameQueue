@@ -2,7 +2,7 @@
   "gameId": "boswars",
   "logic": {
     "file": "boswars_logic.wasm",
-    "sha256": "308381acfea517ff3c9bb3e34872bdad6bb1a2c4c41c84ed3ad39446c3d3b006"
+    "sha256": "eed037b01362e42fbb70fc74785a8fae7c3dc8beba4eb19e7bfba899afef8214"
   },
   "bootstrapPacks": [
     {
@@ -72,6 +72,17 @@
       "mode": "overlay",
       "file": "data/boswars.balance.oil_rush.v1.1.0.wgqv",
       "sha256": "a1c98f76e2ada89592c6940ff012ee3c033fed726cb91fb5f5decab828e186c6"
+    },
+    {
+      "id": "ceasefire",
+      "title": "Training Ceasefire",
+      "icon": "🕊",
+      "appliedMessage": "Live-Ops: Enemy waves suspended for this session.",
+      "namespace": "boswars.balance",
+      "schemaVersion": "1.2.0",
+      "mode": "overlay",
+      "file": "data/boswars.balance.ceasefire.v1.2.0.wgqv",
+      "sha256": "5cfb5559c76f72664e7ea8b2bc9f8491f559e9a6a5e4dd1d4910e0293e7b52bf"
     }
   ]
 }

@@ -1,0 +1,18 @@
+[package]
+name = "boswars-tools"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only"
+description = "Headless BosWars validator and deterministic soak runner for WasmGameQueue"
+
+[dependencies]
+boswars-client = { path = "../frontend/web/crates/client" }
+boswars-model = { path = "../frontend/web/crates/model" }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-game-queue-protocol = { path = "../../../runtimes/rust/crates/protocol" }
+wasm-game-queue-runtime = { path = "../../../runtimes/rust/crates/runtime" }
+
+[dev-dependencies]
+tempfile = "3"

@@ -90,6 +90,20 @@ impl BosWarsWeb {
         self.session.export_portable_replay_archive()
     }
 
+    /// Compact server upload: commands only, no bundled artifacts.
+    #[wasm_bindgen(js_name = exportUpload)]
+    pub fn export_upload(&self) -> Vec<u8> {
+        self.session.export_server_upload()
+    }
+
+    /// Replays a compact upload against this session's trusted catalog.
+    #[wasm_bindgen(js_name = loadUpload)]
+    pub fn load_upload(&mut self, upload: &[u8]) -> Result<(), JsError> {
+        self.session
+            .load_server_upload(upload)
+            .map_err(|e| JsError::new(&e))
+    }
+
     /// Advances the simulation clock. The worker calls this at 10 ticks per second.
     pub fn tick(&mut self, ticks: u32) -> Vec<String> {
         self.session.tick_real_time(ticks as u64)
@@ -158,8 +172,10 @@ impl BosWarsWeb {
                 "ok": r.is_valid,
                 "message": r.summary,
                 "commandsReplayed": r.commands_replayed,
+                "uploadBytes": r.upload_bytes,
                 "elapsedTicks": r.elapsed_logical_ticks,
                 "serverEventSteps": r.server_event_steps,
+                "autonomousEvents": r.autonomous_events,
                 "clientState": r.client_state_digest.to_hex(),
                 "serverState": r.server_state_digest.to_hex(),
                 "clientTranscript": r.client_transcript_digest.to_hex(),
@@ -221,6 +237,7 @@ impl BosWarsWeb {
             "tick": s.display_tick,
             "clock": format_clock(s.display_tick),
             "simulationTick": view.tick,
+            "stateDigest": s.current_state_digest().to_hex(),
             "phase": view.phase,
             "gold": view.gold,
             "oil": view.oil,
@@ -232,7 +249,7 @@ impl BosWarsWeb {
             "transcript": s.rolling_transcript_digest().to_hex(),
             "logicDigest": s.logic_digest().to_hex(),
             "lastSnapshot": s.last_snapshot_digest.map(|d| d.to_hex()),
-            "commands": s.recorded_commands().len(),
+            "commands": s.command_count(),
             "autonomousSteps": s.total_autonomous_event_steps,
             "sequencerState": format!("{:?}", s.sequencer_state()),
             "component": s.component_info().map(|c| json!({

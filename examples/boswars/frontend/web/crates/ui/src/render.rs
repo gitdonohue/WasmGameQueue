@@ -5,7 +5,7 @@
 //! Isometric canvas renderer. The whole battlefield is drawn from typed game-view data with
 //! procedural geometry; there are no image assets to download.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use boswars_model::{BuildingDef, GameView, UnitView};
 use wasm_bindgen::JsCast;
@@ -272,10 +272,15 @@ pub fn render(
 ) {
     let view = input.view;
     let dpr = (web_sys::window().map(|w| w.device_pixel_ratio()).unwrap_or(1.0)).max(1.0);
+    // The backing store is in device pixels, so clear all of it instead of only the CSS-sized
+    // viewport; otherwise the last frame stays visible around the edges on HiDPI displays.
+    let (buffer_w, buffer_h) = ctx
+        .canvas()
+        .map(|canvas| (canvas.width() as f64, canvas.height() as f64))
+        .unwrap_or((input.canvas_width, input.canvas_height));
     ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0).ok();
     ctx.set_fill_style_str("#0b0e08");
-    ctx.fill_rect(0.0, 0.0, input.canvas_width, input.canvas_height);
-    ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0).ok();
+    ctx.fill_rect(0.0, 0.0, buffer_w, buffer_h);
     ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0).ok();
     ctx.save();
     ctx.translate(input.canvas_width / 2.0, input.canvas_height / 2.0).ok();
@@ -288,10 +293,12 @@ pub fn render(
 
     draw_fog(ctx, view, input.camera, input.canvas_width, input.canvas_height);
     draw_resources(ctx, view);
-    draw_entities(ctx, input);
+    let units = place_units(input);
+    draw_harvest_lines(ctx, input, &units);
+    draw_entities(ctx, input, &units);
     draw_effects(ctx, view);
     draw_build_ghost(ctx, input, view);
-    draw_selection(ctx, input, view);
+    draw_selection(ctx, input, &units);
     draw_hover(ctx, input);
 
     ctx.restore();
@@ -385,29 +392,149 @@ fn mountain(ctx: &CanvasRenderingContext2d, x: f64, y: f64, s: f64) {
     ctx.fill();
 }
 
-fn draw_entities(ctx: &CanvasRenderingContext2d, input: &RenderInput) {
-    let view = input.view;
-    let alpha = input.alpha.clamp(0.0, 1.0);
-    let prev = input.previous;
+struct PlacedUnit<'a> {
+    unit: &'a UnitView,
+    tile: (f64, f64),
+    screen: (f64, f64),
+    depth: f64,
+}
 
-    let mut units: Vec<(f64, &UnitView, (f64, f64))> = Vec::new();
-    for u in &view.units {
-        let pos = if alpha < 1.0 {
-            if let Some(prev) = prev {
-                if let Some(p) = prev.units.iter().find(|p| p.id == u.id) {
-                    (p.x + (u.x - p.x) * alpha, p.y + (u.y - p.y) * alpha)
-                } else {
-                    (u.x, u.y)
-                }
-            } else {
-                (u.x, u.y)
-            }
+/// Screen positions of units including the same-tile spread used when drawing them.
+pub fn unit_screen_positions<'a>(
+    camera: Camera,
+    canvas_w: f64,
+    canvas_h: f64,
+    view: &'a GameView,
+) -> Vec<(&'a UnitView, (f64, f64))> {
+    let ids: Vec<u32> = view.units.iter().map(|u| u.id).collect();
+    let tiles: Vec<(f64, f64)> = view.units.iter().map(|u| (u.x, u.y)).collect();
+    let offsets = spread_offsets(&ids, &tiles);
+    view.units
+        .iter()
+        .zip(offsets)
+        .map(|(unit, (dx, dy))| {
+            let (wx, wy) = tile_point(unit.x, unit.y);
+            (unit, screen_from_world(camera, canvas_w, canvas_h, (wx + dx, wy + dy)))
+        })
+        .collect()
+}
+
+/// Offsets (in world pixels) that keep units sharing a tile from hiding each other.
+fn spread_offsets(ids: &[u32], tiles: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut offsets = vec![(0.0, 0.0); tiles.len()];
+    let mut cells: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    for (index, tile) in tiles.iter().enumerate() {
+        let cell = (tile.0.floor() as i64, tile.1.floor() as i64);
+        cells.entry(cell).or_default().push(index);
+    }
+    for members in cells.values_mut() {
+        if members.len() < 2 {
+            continue;
+        }
+        members.sort_by_key(|&index| ids[index]);
+        let count = members.len() as f64;
+        let radius = 18.0 + (count - 2.0).max(0.0) * 1.5;
+        for (slot, &index) in members.iter().enumerate() {
+            let angle = std::f64::consts::TAU * slot as f64 / count;
+            offsets[index] = (angle.cos() * radius, angle.sin() * radius * 0.75);
+        }
+    }
+    offsets
+}
+
+/// Builds the per-frame unit layout, spreading units that share a tile so stacked units stay
+/// distinguishable.
+fn place_units<'a>(input: &RenderInput<'a>) -> Vec<PlacedUnit<'a>> {
+    let alpha = input.alpha.clamp(0.0, 1.0);
+    let mut placed: Vec<PlacedUnit<'_>> = Vec::with_capacity(input.view.units.len());
+    for u in &input.view.units {
+        let tile = if alpha < 1.0 {
+            input
+                .previous
+                .and_then(|prev| prev.units.iter().find(|p| p.id == u.id))
+                .map(|p| (p.x + (u.x - p.x) * alpha, p.y + (u.y - p.y) * alpha))
+                .unwrap_or((u.x, u.y))
         } else {
             (u.x, u.y)
         };
-        units.push((u.x + u.y, u, pos));
+        let (screen_x, screen_y) = tile_point(tile.0, tile.1);
+        placed.push(PlacedUnit {
+            unit: u,
+            tile,
+            screen: (screen_x, screen_y),
+            depth: tile.0 + tile.1,
+        });
     }
-    units.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+
+    let ids: Vec<u32> = placed.iter().map(|p| p.unit.id).collect();
+    let tiles: Vec<(f64, f64)> = placed.iter().map(|p| p.tile).collect();
+    for (unit, (dx, dy)) in placed.iter_mut().zip(spread_offsets(&ids, &tiles)) {
+        unit.screen.0 += dx;
+        unit.screen.1 += dy;
+    }
+    placed
+}
+
+fn draw_harvest_lines(ctx: &CanvasRenderingContext2d, input: &RenderInput, units: &[PlacedUnit]) {
+    for placed in units {
+        let unit = placed.unit;
+        if unit.state != "harvesting" {
+            continue;
+        }
+        let kind = if unit.carrying_kind == "oil" { "oil" } else { "gold" };
+        let target = input
+            .view
+            .resources
+            .iter()
+            .filter(|r| r.kind == kind)
+            .min_by(|a, b| {
+                let da = distance_squared(a.x as f64, a.y as f64, placed.tile.0, placed.tile.1);
+                let db = distance_squared(b.x as f64, b.y as f64, placed.tile.0, placed.tile.1);
+                da.total_cmp(&db)
+            });
+        let Some(target) = target else { continue };
+        let (rx, ry) = tile_center(target.x, target.y);
+        ctx.set_stroke_style_str("rgba(12, 10, 4, 0.45)");
+        ctx.set_line_width(3.0);
+        dashed_line(ctx, placed.screen, (rx, ry));
+        ctx.set_stroke_style_str(if kind == "oil" {
+            "rgba(115, 183, 161, 0.65)"
+        } else {
+            "rgba(232, 191, 76, 0.65)"
+        });
+        ctx.set_line_width(1.3);
+        dashed_line(ctx, placed.screen, (rx, ry));
+    }
+}
+
+fn dashed_line(ctx: &CanvasRenderingContext2d, from: (f64, f64), to: (f64, f64)) {
+    let (x1, y1) = from;
+    let (x2, y2) = to;
+    let length = (x2 - x1).hypot(y2 - y1);
+    if length < 0.01 {
+        return;
+    }
+    let (ux, uy) = ((x2 - x1) / length, (y2 - y1) / length);
+    let (dash, gap) = (7.0, 5.0);
+    ctx.begin_path();
+    let mut offset = 0.0;
+    while offset < length {
+        let end = (offset + dash).min(length);
+        ctx.move_to(x1 + ux * offset, y1 + uy * offset);
+        ctx.line_to(x1 + ux * end, y1 + uy * end);
+        offset += dash + gap;
+    }
+    ctx.stroke();
+}
+
+fn distance_squared(x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
+    let dx = x1 - x2;
+    let dy = y1 - y2;
+    dx * dx + dy * dy
+}
+
+fn draw_entities(ctx: &CanvasRenderingContext2d, input: &RenderInput, units: &[PlacedUnit]) {
+    let view = input.view;
 
     let mut buildings: Vec<(f64, &boswars_model::BuildingView)> = view
         .buildings
@@ -420,8 +547,8 @@ fn draw_entities(ctx: &CanvasRenderingContext2d, input: &RenderInput) {
     for (depth, b) in buildings {
         draw_order.push(DrawItem::Building(depth, b));
     }
-    for (depth, u, pos) in units {
-        draw_order.push(DrawItem::Unit(depth + 0.1, u, pos));
+    for placed in units {
+        draw_order.push(DrawItem::Unit(placed.depth + 0.1, placed.unit, placed.screen));
     }
     draw_order.sort_by(|a, b| {
         a.depth().total_cmp(&b.depth()).then_with(|| a.id().cmp(&b.id()))
@@ -430,7 +557,7 @@ fn draw_entities(ctx: &CanvasRenderingContext2d, input: &RenderInput) {
     for item in draw_order {
         match item {
             DrawItem::Building(_, b) => draw_building(ctx, input, b),
-            DrawItem::Unit(_, u, pos) => draw_unit(ctx, input, u, pos),
+            DrawItem::Unit(_, u, screen) => draw_unit(ctx, input, u, screen),
         }
     }
 }
@@ -471,8 +598,8 @@ fn shadow(ctx: &CanvasRenderingContext2d, cx: f64, cy: f64, rx: f64, ry: f64) {
     ctx.fill();
 }
 
-fn draw_unit(ctx: &CanvasRenderingContext2d, input: &RenderInput, u: &UnitView, pos: (f64, f64)) {
-    let (wx, wy) = tile_point(pos.0, pos.1);
+fn draw_unit(ctx: &CanvasRenderingContext2d, input: &RenderInput, u: &UnitView, screen: (f64, f64)) {
+    let (wx, wy) = screen;
     let (_, _, dark) = team(u.owner);
     let selected = input.selection.contains(&u.id);
     shadow(ctx, wx, wy, 15.0, 6.0);
@@ -867,16 +994,17 @@ fn footprint_blocked(view: &GameView, def: &BuildingDef, tx: u32, ty: u32) -> bo
     false
 }
 
-fn draw_selection(ctx: &CanvasRenderingContext2d, input: &RenderInput, view: &GameView) {
-    for id in input.selection {
-        if let Some(u) = view.units.iter().find(|u| u.id == *id) {
-            let (wx, wy) = tile_point(u.x, u.y);
-            ctx.set_stroke_style_str("rgba(244, 216, 121, 0.9)");
-            ctx.set_line_width(1.4);
-            ctx.begin_path();
-            let _ = ctx.ellipse(wx, wy + 2.0, 21.0, 10.0, 0.0, 0.0, std::f64::consts::TAU);
-            ctx.stroke();
+fn draw_selection(ctx: &CanvasRenderingContext2d, input: &RenderInput, units: &[PlacedUnit]) {
+    for placed in units {
+        if !input.selection.contains(&placed.unit.id) {
+            continue;
         }
+        let (wx, wy) = placed.screen;
+        ctx.set_stroke_style_str("rgba(244, 216, 121, 0.9)");
+        ctx.set_line_width(1.4);
+        ctx.begin_path();
+        let _ = ctx.ellipse(wx, wy + 2.0, 21.0, 10.0, 0.0, 0.0, std::f64::consts::TAU);
+        ctx.stroke();
     }
 }
 

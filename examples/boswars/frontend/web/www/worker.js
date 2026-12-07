@@ -75,6 +75,7 @@ function tick() {
 const actions = {
   newSession: (seed) => { game.newSession(BigInt(seed)); return '{"ok":true,"message":"New battle started."}'; },
   loadArchive: (bytes) => { game.loadArchive(bytes); return '{"ok":true,"message":"Archive replayed."}'; },
+  loadUpload: (bytes) => { game.loadUpload(bytes); return '{"ok":true,"message":"Server upload replayed against the trusted catalog."}'; },
   moveUnits: (ids, x, y) => game.moveUnits(new Uint32Array(ids), x, y),
   attackUnits: (ids, target) => game.attackUnits(new Uint32Array(ids), target),
   attackMoveUnits: (ids, x, y) => game.attackMoveUnits(new Uint32Array(ids), x, y),
@@ -104,6 +105,9 @@ self.onmessage = async ({ data }) => {
         return;
       case 'exportArchive':
         self.postMessage({ type: 'archive', bytes: game.exportArchive() });
+        return;
+      case 'exportUpload':
+        self.postMessage({ type: 'upload', bytes: game.exportUpload() });
         return;
       case 'action': {
         const fn = actions[data.method];
