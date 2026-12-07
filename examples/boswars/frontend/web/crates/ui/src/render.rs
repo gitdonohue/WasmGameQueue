@@ -1093,40 +1093,74 @@ fn draw_hover(ctx: &CanvasRenderingContext2d, input: &RenderInput) {
 
 #[derive(Clone, Copy)]
 struct MinimapMap {
+    map_w: f64,
     map_h: f64,
     scale: f64,
-    offset_x: f64,
-    offset_y: f64,
+    center_x: f64,
+    center_y: f64,
 }
 
 impl MinimapMap {
     fn new(view: &GameView, width: f64, height: f64) -> Self {
         let map_w = view.map_width.max(1) as f64;
         let map_h = view.map_height.max(1) as f64;
-        let scale = (width / map_h).min(height / map_w);
+        // A 45-degree rotation turns the map rectangle into a diamond. Its width and height are
+        // both (map_w + map_h) / sqrt(2), so fit that square inside the panel.
+        let span = (map_w + map_h) * std::f64::consts::FRAC_1_SQRT_2;
+        let scale = width.min(height) / span.max(f64::EPSILON);
         Self {
+            map_w,
             map_h,
             scale,
-            offset_x: (width - map_h * scale) / 2.0,
-            offset_y: (height - map_w * scale) / 2.0,
+            center_x: width / 2.0,
+            center_y: height / 2.0,
         }
     }
 
-    /// Sector-map point for a tile coordinate (rotated 90 degrees clockwise).
+    /// Sector-map point for a tile coordinate. The map is turned 45 degrees counter-clockwise
+    /// from the previous 90-degree clockwise view, so its axes line up with the isometric stage.
     fn point(&self, x: f64, y: f64) -> (f64, f64) {
+        let dx = x - self.map_w / 2.0;
+        let dy = y - self.map_h / 2.0;
+        let cos = std::f64::consts::FRAC_1_SQRT_2;
         (
-            self.offset_x + (self.map_h - y) * self.scale,
-            self.offset_y + x * self.scale,
+            self.center_x + (dx - dy) * cos * self.scale,
+            self.center_y + (dx + dy) * cos * self.scale,
         )
     }
 
     /// Tile coordinate under a sector-map point.
     fn tile(&self, px: f64, py: f64) -> (f64, f64) {
+        let cos = std::f64::consts::FRAC_1_SQRT_2;
+        let scale = self.scale * cos;
+        let u = (px - self.center_x) / scale;
+        let v = (py - self.center_y) / scale;
         (
-            (py - self.offset_y) / self.scale,
-            self.map_h - (px - self.offset_x) / self.scale,
+            (u + v) / 2.0 + self.map_w / 2.0,
+            (v - u) / 2.0 + self.map_h / 2.0,
         )
     }
+
+    /// Half-diagonal of one rotated tile in pixels.
+    fn tile_radius(&self) -> f64 {
+        self.scale * std::f64::consts::FRAC_1_SQRT_2
+    }
+
+    fn fill_tile(&self, ctx: &CanvasRenderingContext2d, x: u32, y: u32, color: &str) {
+        let (cx, cy) = self.point(x as f64 + 0.5, y as f64 + 0.5);
+        fill_diamond(ctx, cx, cy, self.tile_radius() + 0.35, color);
+    }
+}
+
+fn fill_diamond(ctx: &CanvasRenderingContext2d, cx: f64, cy: f64, radius: f64, color: &str) {
+    ctx.set_fill_style_str(color);
+    ctx.begin_path();
+    ctx.move_to(cx, cy - radius);
+    ctx.line_to(cx + radius, cy);
+    ctx.line_to(cx, cy + radius);
+    ctx.line_to(cx - radius, cy);
+    ctx.close_path();
+    ctx.fill();
 }
 
 pub fn minimap_tile_at(
@@ -1170,9 +1204,7 @@ pub fn render_minimap(
                 4 => "#55584f",
                 _ => if tile.visible { "#3f5830" } else { "#2b3a23" },
             };
-            let (tx, ty) = map_point(x as f64, (y + 1) as f64);
-            ctx.set_fill_style_str(color);
-            ctx.fill_rect(tx, ty, minimap.scale + 0.4, minimap.scale + 0.4);
+            minimap.fill_tile(&ctx, x, y, color);
         }
     }
     for r in &view.resources {
@@ -1181,14 +1213,17 @@ pub fn render_minimap(
         ctx.fill_rect(px - 1.5, py - 1.5, 3.0, 3.0);
     }
     for b in &view.buildings {
-        ctx.set_fill_style_str(if b.owner == ENEMY { "#d9614d" } else { "#5c9fd6" });
-        let (bx, by) = map_point(b.x as f64, (b.y + b.height) as f64);
-        ctx.fill_rect(
-            bx,
-            by,
-            (b.height as f64 * minimap.scale).max(2.0),
-            (b.width as f64 * minimap.scale).max(2.0),
+        let color = if b.owner == ENEMY { "#d9614d" } else { "#5c9fd6" };
+        let (bx, by) = map_point(
+            b.x as f64 + b.width as f64 / 2.0,
+            b.y as f64 + b.height as f64 / 2.0,
         );
+        let radius = ((b.width + b.height) as f64
+            * 0.5
+            * minimap.scale
+            * std::f64::consts::FRAC_1_SQRT_2)
+            .max(1.4);
+        fill_diamond(&ctx, bx, by, radius, color);
     }
     for u in &view.units {
         ctx.set_fill_style_str(if u.owner == ENEMY { "#ff9a88" } else { "#b9e1ff" });

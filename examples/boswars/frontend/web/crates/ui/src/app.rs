@@ -75,7 +75,10 @@ struct App {
     last_save: f64,
     last_minimap: f64,
     last_log: String,
-    last_hud: String,
+    last_selection: String,
+    last_command: String,
+    last_build: String,
+    last_train: String,
     last_notice: String,
 
     replay_view: Option<GameView>,
@@ -168,7 +171,10 @@ impl App {
             last_save: 0.0,
             last_minimap: 0.0,
             last_log: String::new(),
-            last_hud: String::new(),
+            last_selection: String::new(),
+            last_command: String::new(),
+            last_build: String::new(),
+            last_train: String::new(),
             last_notice: String::new(),
             replay_view: None,
             replay_previous: None,
@@ -2065,21 +2071,6 @@ impl App {
 
     fn update_hud(&mut self) {
         let Some(view) = &self.view else { return };
-        let signature = format!(
-            "{}-{}-{}-{:?}-{:?}-{:?}-{}-{}",
-            view.tick,
-            view.gold,
-            view.oil,
-            self.selection,
-            self.selected_resource,
-            self.mode.clone(),
-            self.running,
-            view.units.len() + view.buildings.len()
-        );
-        if self.last_hud == signature {
-            return;
-        }
-        self.last_hud = signature;
 
         let mut selection = String::new();
         if let Some(id) = self.selected_resource {
@@ -2200,7 +2191,7 @@ impl App {
                 }
             }
         }
-        set_html(&self.document, "selection", &selection);
+        update_html(&self.document, "selection", &mut self.last_selection, selection);
 
         let mut command = String::from("<div class=\"panel-title\">COMMANDS</div><div class=\"grid-buttons\">");
         command.push_str("<button data-act=\"attack-move\">⚔ Attack-move <kbd>A</kbd></button>");
@@ -2213,12 +2204,15 @@ impl App {
                 command.push_str(&format!("<p class=\"hint\">Selected building #{}. Right-click the ground to set its rally point.</p>", b.id));
             }
         }
-        set_html(&self.document, "command-panel", &command);
+        update_html(&self.document, "command-panel", &mut self.last_command, command);
 
         let workers = self.selected_units().iter().filter(|u| u.kind == "worker").count();
         let build_panel = self.document.get_element_by_id("build-panel");
         if let Some(panel) = build_panel.and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
-            panel.set_hidden(workers == 0);
+            let hidden = workers == 0;
+            if panel.hidden() != hidden {
+                panel.set_hidden(hidden);
+            }
         }
         if workers > 0 {
             let mut html = String::from("<div class=\"panel-title\">CONSTRUCTION</div>");
@@ -2241,17 +2235,20 @@ impl App {
                 ));
             }
             html.push_str("<p class=\"hint\">Click a building, then left-click its footprint on the map.</p>");
-            set_html(&self.document, "build-panel", &html);
+            update_html(&self.document, "build-panel", &mut self.last_build, html);
         }
 
         let train_panel = self.document.get_element_by_id("train-panel");
         let selected_building = self.selected_building().cloned();
         if let Some(panel) = train_panel.and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
-            panel.set_hidden(selected_building.is_none());
+            let hidden = selected_building.is_none();
+            if panel.hidden() != hidden {
+                panel.set_hidden(hidden);
+            }
         }
         if let Some(b) = selected_building {
+            let mut html = String::from("<div class=\"panel-title\">PRODUCTION</div>");
             if b.owner == 0 && b.complete {
-                let mut html = String::from("<div class=\"panel-title\">PRODUCTION</div>");
                 if let Some(def) = view.building_types.iter().find(|d| d.id == b.kind) {
                     if def.produces.is_empty() {
                         html.push_str("<p class=\"hint\">This building does not train units.</p>");
@@ -2279,14 +2276,10 @@ impl App {
                     }
                 }
                 html.push_str("<p class=\"hint\">Units deploy toward the rally point.</p>");
-                set_html(&self.document, "train-panel", &html);
             } else {
-                set_html(
-                    &self.document,
-                    "train-panel",
-                    "<div class=\"panel-title\">PRODUCTION</div><p class=\"hint\">Only completed friendly buildings can train.</p>",
-                );
+                html.push_str("<p class=\"hint\">Only completed friendly buildings can train.</p>");
             }
+            update_html(&self.document, "train-panel", &mut self.last_train, html);
         }
     }
 
@@ -2629,9 +2622,18 @@ fn set_width(document: &Document, id: &str, ratio: f64) {
     }
 }
 
+fn update_html(document: &Document, id: &str, cache: &mut String, html: String) {
+    if *cache != html {
+        set_html(document, id, &html);
+        *cache = html;
+    }
+}
+
 fn set_html(document: &Document, id: &str, html: &str) {
     if let Some(el) = document.get_element_by_id(id) {
-        el.set_inner_html(html);
+        if el.inner_html() != html {
+            el.set_inner_html(html);
+        }
     }
 }
 
