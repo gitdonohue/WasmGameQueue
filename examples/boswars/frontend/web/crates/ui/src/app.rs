@@ -20,7 +20,7 @@ use web_sys::{
 };
 
 use crate::idb;
-use crate::render::{self, Camera, DragBox, RenderInput, TerrainCache};
+use crate::render::{self, Camera, DragBox, RenderInput, TerrainCache, UnitSpread};
 
 const TICKS_PER_SECOND: f64 = 10.0;
 const AUTOSAVE_INTERVAL_MS: f64 = 10_000.0;
@@ -46,6 +46,7 @@ struct App {
     view: Option<GameView>,
     previous: Option<GameView>,
     view_time: f64,
+    spread: UnitSpread,
     selection: BTreeSet<u32>,
     selected_resource: Option<u32>,
     camera: Camera,
@@ -80,6 +81,7 @@ struct App {
     replay_view: Option<GameView>,
     replay_previous: Option<GameView>,
     replay_time: f64,
+    replay_spread: UnitSpread,
     replay_terrain: Option<TerrainCache>,
     replay_epoch: u64,
     replay_tick: u64,
@@ -137,6 +139,7 @@ impl App {
             view: None,
             previous: None,
             view_time: 0.0,
+            spread: UnitSpread::default(),
             selection: BTreeSet::new(),
             selected_resource: None,
             camera: Camera::default(),
@@ -169,6 +172,7 @@ impl App {
             replay_view: None,
             replay_previous: None,
             replay_time: 0.0,
+            replay_spread: UnitSpread::default(),
             replay_terrain: None,
             replay_epoch: 0,
             replay_tick: 0,
@@ -443,6 +447,8 @@ impl App {
             } else {
                 1.0
             };
+            self.spread
+                .update(&view, self.previous.as_ref(), alpha, time);
             let build_kind = match &self.mode {
                 Mode::Build(id) => Some(id.as_str()),
                 _ => None,
@@ -451,6 +457,7 @@ impl App {
                 view: &view,
                 previous: self.previous.as_ref(),
                 alpha,
+                spread: &self.spread,
                 selection: &self.selection,
                 camera: self.camera,
                 hover_tile: self.hover_tile,
@@ -500,11 +507,14 @@ impl App {
         } else {
             1.0
         };
+        self.replay_spread
+            .update(&view, self.replay_previous.as_ref(), alpha, time);
         let empty = BTreeSet::new();
         let input = RenderInput {
             view: &view,
             previous: self.replay_previous.as_ref(),
             alpha,
+            spread: &self.replay_spread,
             selection: &empty,
             camera,
             hover_tile: None,
@@ -728,6 +738,7 @@ impl App {
                 self.camera_ready = false;
                 self.epoch += 1;
                 self.terrain = None;
+                self.spread = UnitSpread::default();
                 self.validation = None;
                 self.last_upload_bytes = None;
                 self.last_archive_bytes = None;
@@ -741,6 +752,7 @@ impl App {
                 self.camera_ready = false;
                 self.epoch += 1;
                 self.terrain = None;
+                self.spread = UnitSpread::default();
                 self.validation = None;
                 self.last_upload_bytes = None;
                 self.select_workers();
@@ -804,6 +816,7 @@ impl App {
             "loaded" => {
                 self.replay_epoch += 1;
                 self.replay_terrain = None;
+                self.replay_spread = UnitSpread::default();
                 self.replay_playing = false;
                 self.set_running(false);
                 self.set_tab("replay");
@@ -1475,7 +1488,9 @@ impl App {
         let y1 = drag.start.1.max(drag.current.1);
         self.selection.clear();
         self.selected_resource = None;
-        for (unit, screen) in render::unit_screen_positions(camera, stage_w, stage_h, view) {
+        for (unit, screen) in
+            render::unit_screen_positions(&self.spread, camera, stage_w, stage_h, view)
+        {
             if unit.owner != 0 {
                 continue;
             }
@@ -1545,6 +1560,7 @@ impl App {
         let view = self.view.as_ref()?;
         let mut best: Option<(f64, u32)> = None;
         for (unit, screen) in render::unit_screen_positions(
+            &self.spread,
             self.camera,
             self.stage_width,
             self.stage_height,

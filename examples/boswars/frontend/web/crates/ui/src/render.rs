@@ -24,6 +24,67 @@ pub struct Camera {
     pub zoom: f64,
 }
 
+const SPREAD_SMOOTHING_MS: f64 = 90.0;
+
+/// Eases the per-unit offsets that separate units sharing a tile.
+#[derive(Default)]
+pub struct UnitSpread {
+    offsets: HashMap<u32, (f64, f64)>,
+    last_time: f64,
+}
+
+impl UnitSpread {
+    pub fn update(
+        &mut self,
+        view: &GameView,
+        previous: Option<&GameView>,
+        alpha: f64,
+        time: f64,
+    ) {
+        let alpha = alpha.clamp(0.0, 1.0);
+        let units: Vec<(u32, (f64, f64))> = view
+            .units
+            .iter()
+            .map(|u| {
+                let tile = if alpha < 1.0 {
+                    previous
+                        .and_then(|prev| prev.units.iter().find(|p| p.id == u.id))
+                        .map(|p| (p.x + (u.x - p.x) * alpha, p.y + (u.y - p.y) * alpha))
+                        .unwrap_or((u.x, u.y))
+                } else {
+                    (u.x, u.y)
+                };
+                (u.id, tile)
+            })
+            .collect();
+        let ids: Vec<u32> = units.iter().map(|(id, _)| *id).collect();
+        let tiles: Vec<(f64, f64)> = units.iter().map(|(_, tile)| *tile).collect();
+        let targets = spread_offsets(&ids, &tiles);
+        let blend = if self.last_time <= 0.0 || self.offsets.is_empty() {
+            1.0
+        } else {
+            1.0 - (-(time - self.last_time).max(0.0) / SPREAD_SMOOTHING_MS).exp()
+        };
+        let mut offsets = HashMap::with_capacity(units.len());
+        for ((id, _), target) in units.iter().zip(targets) {
+            let current = self.offsets.get(id).copied().unwrap_or((0.0, 0.0));
+            offsets.insert(
+                *id,
+                (
+                    current.0 + (target.0 - current.0) * blend,
+                    current.1 + (target.1 - current.1) * blend,
+                ),
+            );
+        }
+        self.offsets = offsets;
+        self.last_time = time;
+    }
+
+    pub fn offset(&self, id: u32) -> (f64, f64) {
+        self.offsets.get(&id).copied().unwrap_or((0.0, 0.0))
+    }
+}
+
 impl Default for Camera {
     fn default() -> Self {
         Self {
@@ -53,6 +114,7 @@ pub struct RenderInput<'a> {
     pub view: &'a GameView,
     pub previous: Option<&'a GameView>,
     pub alpha: f64,
+    pub spread: &'a UnitSpread,
     pub selection: &'a BTreeSet<u32>,
     pub camera: Camera,
     pub hover_tile: Option<(u32, u32)>,
@@ -415,22 +477,23 @@ struct PlacedUnit<'a> {
     depth: f64,
 }
 
-/// Screen positions of units including the same-tile spread used when drawing them.
+/// Screen positions of units including the eased same-tile spread used when drawing them.
 pub fn unit_screen_positions<'a>(
+    spread: &UnitSpread,
     camera: Camera,
     canvas_w: f64,
     canvas_h: f64,
     view: &'a GameView,
 ) -> Vec<(&'a UnitView, (f64, f64))> {
-    let ids: Vec<u32> = view.units.iter().map(|u| u.id).collect();
-    let tiles: Vec<(f64, f64)> = view.units.iter().map(|u| (u.x, u.y)).collect();
-    let offsets = spread_offsets(&ids, &tiles);
     view.units
         .iter()
-        .zip(offsets)
-        .map(|(unit, (dx, dy))| {
+        .map(|unit| {
             let (wx, wy) = tile_point(unit.x, unit.y);
-            (unit, screen_from_world(camera, canvas_w, canvas_h, (wx + dx, wy + dy)))
+            let (dx, dy) = spread.offset(unit.id);
+            (
+                unit,
+                screen_from_world(camera, canvas_w, canvas_h, (wx + dx, wy + dy)),
+            )
         })
         .collect()
 }
@@ -474,19 +537,13 @@ fn place_units<'a>(input: &RenderInput<'a>) -> Vec<PlacedUnit<'a>> {
             (u.x, u.y)
         };
         let (screen_x, screen_y) = tile_point(tile.0, tile.1);
+        let (dx, dy) = input.spread.offset(u.id);
         placed.push(PlacedUnit {
             unit: u,
             tile,
-            screen: (screen_x, screen_y),
+            screen: (screen_x + dx, screen_y + dy),
             depth: tile.0 + tile.1,
         });
-    }
-
-    let ids: Vec<u32> = placed.iter().map(|p| p.unit.id).collect();
-    let tiles: Vec<(f64, f64)> = placed.iter().map(|p| p.tile).collect();
-    for (unit, (dx, dy)) in placed.iter_mut().zip(spread_offsets(&ids, &tiles)) {
-        unit.screen.0 += dx;
-        unit.screen.1 += dy;
     }
     placed
 }
