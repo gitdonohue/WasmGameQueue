@@ -317,12 +317,28 @@ pub fn render(
 }
 
 fn visible_tile_range(camera: Camera, canvas_w: f64, canvas_h: f64, view: &GameView) -> (u32, u32, u32, u32) {
-    let top_left = tile_from_screen(camera, canvas_w, canvas_h, (0.0, 0.0));
-    let bottom_right = tile_from_screen(camera, canvas_w, canvas_h, (canvas_w, canvas_h));
-    let min_x = top_left.0.min(bottom_right.0).floor().max(0.0) as u32;
-    let max_x = top_left.0.max(bottom_right.0).ceil().min(view.map_width as f64) as u32;
-    let min_y = top_left.1.min(bottom_right.1).floor().max(0.0) as u32;
-    let max_y = top_left.1.max(bottom_right.1).ceil().min(view.map_height as f64) as u32;
+    // The isometric transform rotates the screen rectangle into a diamond in tile space, so all
+    // four screen corners are needed to bound the tiles that can be on screen.
+    let corners = [
+        tile_from_screen(camera, canvas_w, canvas_h, (0.0, 0.0)),
+        tile_from_screen(camera, canvas_w, canvas_h, (canvas_w, 0.0)),
+        tile_from_screen(camera, canvas_w, canvas_h, (0.0, canvas_h)),
+        tile_from_screen(camera, canvas_w, canvas_h, (canvas_w, canvas_h)),
+    ];
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for (x, y) in corners {
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+    let min_x = min_x.floor().max(0.0) as u32;
+    let max_x = max_x.ceil().min(view.map_width as f64) as u32;
+    let min_y = min_y.floor().max(0.0) as u32;
+    let max_y = max_y.ceil().min(view.map_height as f64) as u32;
     (min_x, max_x.saturating_add(2), min_y, max_y.saturating_add(2))
 }
 
