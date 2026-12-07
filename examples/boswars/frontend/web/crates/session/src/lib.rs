@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use boswars_client::runtime::CatalogError;
-use boswars_client::{BosWarsCatalog, SessionController, format_clock};
+use boswars_client::{
+    BosWarsCatalog, ReplayTimeline, SessionController, SharedSandboxFactory, format_clock,
+};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 use wasm_game_queue_web::BrowserComponentSandboxFactory;
@@ -27,6 +29,9 @@ fn outcome((ok, message): (bool, String)) -> String {
 #[wasm_bindgen]
 pub struct BosWarsWeb {
     session: SessionController,
+    catalog: BosWarsCatalog,
+    sandbox_factory: SharedSandboxFactory,
+    replay: Option<ReplayTimeline>,
 }
 
 #[wasm_bindgen]
@@ -47,11 +52,55 @@ impl BosWarsWeb {
             })
         })
         .map_err(|e| JsError::new(&e))?;
-        let session = SessionController::with_sandbox_factory(
+        let sandbox_factory: SharedSandboxFactory =
+            Rc::new(BrowserComponentSandboxFactory::new());
+        let session =
+            SessionController::with_sandbox_factory(catalog.clone(), sandbox_factory.clone());
+        Ok(BosWarsWeb {
+            session,
             catalog,
-            Rc::new(BrowserComponentSandboxFactory::new()),
-        );
-        Ok(BosWarsWeb { session })
+            sandbox_factory,
+            replay: None,
+        })
+    }
+
+    /// Loads a portable archive or compact server upload as a read-only replay timeline.
+    #[wasm_bindgen(js_name = loadReplay)]
+    pub fn load_replay(&mut self, bytes: &[u8]) -> Result<String, JsError> {
+        let timeline = ReplayTimeline::load(
+            self.catalog.clone(),
+            self.sandbox_factory.clone(),
+            bytes,
+        )
+        .map_err(|e| JsError::new(&e))?;
+        let summary = timeline.summary_json();
+        self.replay = Some(timeline);
+        Ok(summary)
+    }
+
+    #[wasm_bindgen(js_name = seekReplay)]
+    pub fn seek_replay(&mut self, tick: u64) -> Result<String, JsError> {
+        let Some(timeline) = self.replay.as_mut() else {
+            return Err(JsError::new("No replay is loaded."));
+        };
+        timeline.seek(tick).map_err(|e| JsError::new(&e))?;
+        Ok(timeline.summary_json())
+    }
+
+    #[wasm_bindgen(js_name = replayGame)]
+    pub fn replay_game(&self) -> Result<Vec<u8>, JsError> {
+        self.replay
+            .as_ref()
+            .map(|timeline| timeline.view().to_bytes())
+            .ok_or_else(|| JsError::new("No replay is loaded."))
+    }
+
+    #[wasm_bindgen(js_name = replayState)]
+    pub fn replay_state(&self) -> String {
+        match &self.replay {
+            Some(timeline) => timeline.summary_json(),
+            None => json!({ "loaded": false }).to_string(),
+        }
     }
 
     /// The list of files `new` needs, read from `catalog.json`.

@@ -3,8 +3,10 @@
 // assets or source code; see NOTICE.md for attribution and licensing details.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
-use boswars_client::{BosWarsCatalog, SessionController};
+use boswars_client::runtime::WasmtimeComponentSandboxFactory;
+use boswars_client::{BosWarsCatalog, ReplayTimeline, SessionController};
 
 fn controller() -> SessionController {
     let catalog = BosWarsCatalog::load_default().expect("artifact catalog");
@@ -103,6 +105,68 @@ fn genesis_harvest_train_wave_and_validation() {
     );
     assert_eq!(replay.current_view.gold, c.current_view.gold);
     assert!(!c.event_log().is_empty());
+}
+
+#[test]
+fn replay_timeline_seeks_forward_and_backward() {
+    let catalog = BosWarsCatalog::load_default().expect("catalog");
+    let replay_catalog = catalog.clone();
+    let mut controller = SessionController::new(catalog);
+    controller.start_new_session(5150, "replay-test");
+    controller.fast_forward(1200);
+    let upload = controller.export_server_upload();
+    let archive = controller.export_portable_replay_archive();
+    let factory = Rc::new(WasmtimeComponentSandboxFactory::new());
+
+    let mut timeline =
+        ReplayTimeline::load(replay_catalog.clone(), factory.clone(), &upload).expect("replay");
+    assert_eq!(timeline.max_tick(), 1200);
+    timeline.seek(0).unwrap();
+    assert!(timeline.tick() == 0);
+    assert_eq!(timeline.view().tick, 0);
+
+    timeline.seek(200).unwrap();
+    let early = timeline.view().clone();
+    timeline.seek(900).unwrap();
+    let late = timeline.view().clone();
+    assert_eq!(timeline.tick(), 900);
+    assert_eq!(late.tick, 900);
+
+    // Backward seek resumes a checkpoint, then forwarding must reproduce the same view.
+    timeline.seek(200).unwrap();
+    assert_eq!(timeline.view(), &early);
+    timeline.seek(900).unwrap();
+    assert_eq!(timeline.view(), &late);
+    assert!(timeline.checkpoint_count() >= 2);
+
+    let mut archive_timeline =
+        ReplayTimeline::load(replay_catalog, factory, &archive).expect("archive");
+    archive_timeline.seek(900).unwrap();
+    assert_eq!(archive_timeline.view(), &late);
+}
+
+#[test]
+fn replay_timeline_seeks_an_idle_session() {
+    let catalog = BosWarsCatalog::load_default().expect("catalog");
+    let mut controller = SessionController::new(catalog.clone());
+    controller.start_new_session(777, "idle-replay");
+    let (ok, message) = controller.apply_live_ops_overlay("ceasefire");
+    assert!(ok, "{message}");
+    controller.fast_forward(1600);
+    let upload = controller.export_server_upload();
+    let factory = Rc::new(WasmtimeComponentSandboxFactory::new());
+
+    let mut timeline = ReplayTimeline::load(catalog, factory, &upload).expect("idle replay");
+    assert_eq!(timeline.max_tick(), 1600);
+    timeline.seek(1600).unwrap();
+    assert_eq!(timeline.tick(), 1600);
+    assert_eq!(timeline.view().map_width, 40);
+    timeline.seek(1200).unwrap();
+    assert_eq!(timeline.tick(), 1200);
+    assert_eq!(timeline.view().map_width, 40);
+    timeline.seek(1600).unwrap();
+    assert_eq!(timeline.tick(), 1600);
+    assert!(timeline.checkpoint_count() >= 3);
 }
 
 #[test]

@@ -36,6 +36,8 @@ struct App {
     worker: Worker,
     canvas: HtmlCanvasElement,
     ctx: CanvasRenderingContext2d,
+    replay_canvas: HtmlCanvasElement,
+    replay_ctx: CanvasRenderingContext2d,
     minimap: HtmlCanvasElement,
     document: Document,
     window: Window,
@@ -74,6 +76,21 @@ struct App {
     last_log: String,
     last_hud: String,
     last_notice: String,
+
+    replay_view: Option<GameView>,
+    replay_previous: Option<GameView>,
+    replay_time: f64,
+    replay_terrain: Option<TerrainCache>,
+    replay_epoch: u64,
+    replay_tick: u64,
+    replay_max_tick: u64,
+    replay_commands: u64,
+    replay_checkpoints: u64,
+    replay_kind: String,
+    replay_name: String,
+    replay_loaded: bool,
+    replay_playing: bool,
+    replay_speed: u64,
 }
 
 impl App {
@@ -94,6 +111,14 @@ impl App {
             .get_element_by_id("minimap")
             .and_then(|e| e.dyn_into::<HtmlCanvasElement>().ok())
             .ok_or_else(|| JsValue::from_str("missing #minimap"))?;
+        let replay_canvas = document
+            .get_element_by_id("replay-canvas")
+            .and_then(|e| e.dyn_into::<HtmlCanvasElement>().ok())
+            .ok_or_else(|| JsValue::from_str("missing #replay-canvas"))?;
+        let replay_ctx = replay_canvas
+            .get_context("2d")?
+            .ok_or_else(|| JsValue::from_str("no replay 2d context"))?
+            .dyn_into::<CanvasRenderingContext2d>()?;
 
         let options = WorkerOptions::new();
         options.set_type(WorkerType::Module);
@@ -103,6 +128,8 @@ impl App {
             worker,
             canvas,
             ctx,
+            replay_canvas,
+            replay_ctx,
             minimap,
             document,
             window,
@@ -139,6 +166,20 @@ impl App {
             last_log: String::new(),
             last_hud: String::new(),
             last_notice: String::new(),
+            replay_view: None,
+            replay_previous: None,
+            replay_time: 0.0,
+            replay_terrain: None,
+            replay_epoch: 0,
+            replay_tick: 0,
+            replay_max_tick: 0,
+            replay_commands: 0,
+            replay_checkpoints: 0,
+            replay_kind: String::new(),
+            replay_name: String::new(),
+            replay_loaded: false,
+            replay_playing: false,
+            replay_speed: 1,
         }));
         Self::wire(&app)?;
         Self::start_restore(&app);
@@ -282,6 +323,42 @@ impl App {
         }
         {
             let app = app.clone();
+            let input = app
+                .borrow()
+                .document
+                .get_element_by_id("replay-file")
+                .and_then(|e| e.dyn_into::<HtmlInputElement>().ok());
+            if let Some(input) = input {
+                let cb = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                    app.borrow_mut().on_replay_import();
+                }) as Box<dyn FnMut(web_sys::Event)>);
+                input.add_event_listener_with_callback("change", cb.as_ref().unchecked_ref())?;
+                cb.forget();
+            }
+        }
+        {
+            let app = app.clone();
+            let input = app
+                .borrow()
+                .document
+                .get_element_by_id("replay-timeline")
+                .and_then(|e| e.dyn_into::<HtmlInputElement>().ok());
+            if let Some(input) = input {
+                let preview_app = app.clone();
+                let cb = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                    preview_app.borrow_mut().on_replay_timeline_preview();
+                }) as Box<dyn FnMut(web_sys::Event)>);
+                input.add_event_listener_with_callback("input", cb.as_ref().unchecked_ref())?;
+                cb.forget();
+                let cb = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                    app.borrow_mut().on_replay_timeline_seek();
+                }) as Box<dyn FnMut(web_sys::Event)>);
+                input.add_event_listener_with_callback("change", cb.as_ref().unchecked_ref())?;
+                cb.forget();
+            }
+        }
+        {
+            let app = app.clone();
             let window = app.borrow().window.clone();
             let cb = Closure::wrap(Box::new(move |_event: web_sys::Event| {
                 app.borrow_mut().request_save();
@@ -395,6 +472,48 @@ impl App {
                 );
             }
         }
+        if self.tab == "replay" {
+            self.render_replay(time);
+        }
+    }
+
+    fn render_replay(&mut self, time: f64) {
+        let Some(view) = self.replay_view.clone() else { return };
+        let cw = self.replay_canvas.client_width().max(1) as f64;
+        let ch = self.replay_canvas.client_height().max(1) as f64;
+        let dpr = self.window.device_pixel_ratio().max(1.0);
+        let want_w = (cw * dpr).round() as u32;
+        let want_h = (ch * dpr).round() as u32;
+        if self.replay_canvas.width() != want_w || self.replay_canvas.height() != want_h {
+            self.replay_canvas.set_width(want_w);
+            self.replay_canvas.set_height(want_h);
+        }
+        render::ensure_terrain_cache(
+            self.replay_epoch,
+            &view,
+            &mut self.replay_terrain,
+            &self.document,
+        );
+        let camera = self.replay_fit_camera(&view, cw, ch);
+        let alpha = if self.replay_previous.is_some() {
+            ((time - self.replay_time) / 100.0).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let empty = BTreeSet::new();
+        let input = RenderInput {
+            view: &view,
+            previous: self.replay_previous.as_ref(),
+            alpha,
+            selection: &empty,
+            camera,
+            hover_tile: None,
+            build_kind: None,
+            drag: None,
+            canvas_width: cw,
+            canvas_height: ch,
+        };
+        render::render(&self.replay_ctx, &input, self.replay_terrain.as_ref());
     }
 
     fn update_canvas_size(&mut self) {
@@ -533,6 +652,13 @@ impl App {
                     );
                 }
             }
+            "replay" => self.on_replay_message(&data),
+            "replayError" => {
+                self.replay_playing = false;
+                let message = get_string(&data, "message");
+                self.notice(&message, "error");
+                self.refresh_ui();
+            }
             _ => {}
         }
         self.refresh_ui();
@@ -631,6 +757,284 @@ impl App {
                 }
             }
         }
+    }
+
+    fn post_replay(&self, kind: &str, fields: &[(&str, JsValue)]) {
+        let message = Object::new();
+        let _ = Reflect::set(&message, &"type".into(), &kind.into());
+        for (key, value) in fields {
+            let _ = Reflect::set(&message, &(*key).into(), value);
+        }
+        let _ = self.worker.post_message(&message);
+    }
+
+    fn on_replay_message(&mut self, data: &JsValue) {
+        let kind = get_string(data, "kind");
+        let summary = get_string(data, "summary");
+        let parsed: Option<Value> = serde_json::from_str(&summary).ok();
+        if let Some(summary) = &parsed {
+            self.replay_loaded = summary.get("loaded").and_then(|v| v.as_bool()).unwrap_or(false);
+            self.replay_tick = j_u64(summary, "tick");
+            self.replay_max_tick = j_u64(summary, "maxTick");
+            self.replay_commands = j_u64(summary, "commands");
+            self.replay_checkpoints = j_u64(summary, "checkpoints");
+            if summary.get("archive").and_then(|v| v.as_bool()).unwrap_or(false) {
+                self.replay_kind = "portable archive".to_string();
+            } else if self.replay_loaded {
+                self.replay_kind = "compact server upload".to_string();
+            }
+        }
+        if let Some(bytes) = get_bytes(data, "game") {
+            match GameView::from_bytes(&bytes) {
+                Ok(view) => {
+                    if kind == "tick" {
+                        self.replay_previous = self.replay_view.take();
+                        self.replay_view = Some(view);
+                    } else {
+                        self.replay_view = Some(view);
+                        self.replay_previous = None;
+                    }
+                    self.replay_time =
+                        self.window.performance().map(|p| p.now()).unwrap_or(0.0);
+                }
+                Err(e) => self.notice(&format!("The replay returned an unreadable view: {e}"), "error"),
+            }
+        }
+        match kind.as_str() {
+            "loaded" => {
+                self.replay_epoch += 1;
+                self.replay_terrain = None;
+                self.replay_playing = false;
+                self.set_running(false);
+                self.set_tab("replay");
+                let checkpoints = if self.replay_checkpoints == 1 {
+                    "checkpoint"
+                } else {
+                    "checkpoints"
+                };
+                self.notice(
+                    &format!(
+                        "Replay loaded: {} commands across {} ticks, {} {}.",
+                        self.replay_commands, self.replay_max_tick, self.replay_checkpoints, checkpoints
+                    ),
+                    "success",
+                );
+            }
+            "tick" => {}
+            "seek" => {
+                self.replay_playing = false;
+            }
+            "paused" => {
+                self.replay_playing = false;
+            }
+            _ => {}
+        }
+        self.refresh_ui();
+    }
+
+    fn on_replay_import(&mut self) {
+        let Some(input) = self
+            .document
+            .get_element_by_id("replay-file")
+            .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+        else {
+            return;
+        };
+        let Some(files) = input.files() else { return };
+        let Some(file) = files.get(0) else { return };
+        self.replay_name = file.name();
+        input.set_value("");
+        self.notice("Preparing the replay timeline…", "info");
+        self.set_running(false);
+        let worker = self.worker.clone();
+        spawn_local(async move {
+            match JsFuture::from(file.array_buffer()).await {
+                Ok(buffer) => {
+                    let bytes = Uint8Array::new(&buffer).to_vec();
+                    let message = Object::new();
+                    let _ = Reflect::set(&message, &"type".into(), &"replayLoad".into());
+                    let _ = Reflect::set(
+                        &message,
+                        &"bytes".into(),
+                        &Uint8Array::from(bytes.as_slice()).into(),
+                    );
+                    let _ = worker.post_message(&message);
+                }
+                Err(e) => {
+                    let message = Object::new();
+                    let _ = Reflect::set(&message, &"type".into(), &"replayError".into());
+                    let _ = Reflect::set(
+                        &message,
+                        &"message".into(),
+                        &JsValue::from_str(&format!("Could not read the replay: {e:?}")),
+                    );
+                    let _ = worker.post_message(&message);
+                }
+            }
+        });
+    }
+
+    fn replay_slider(&self) -> Option<HtmlInputElement> {
+        self.document
+            .get_element_by_id("replay-timeline")
+            .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+    }
+
+    fn on_replay_timeline_preview(&mut self) {
+        let Some(slider) = self.replay_slider() else { return };
+        let tick = slider.value().parse::<u64>().unwrap_or(0);
+        set_text(&self.document, "replay-tick", &format!("tick {tick}"));
+    }
+
+    fn on_replay_timeline_seek(&mut self) {
+        let Some(slider) = self.replay_slider() else { return };
+        let tick = slider.value().parse::<u64>().unwrap_or(0);
+        self.replay_playing = false;
+        let fields = [("tick", JsValue::from_f64(tick as f64))];
+        self.post_replay("replaySeek", &fields);
+        self.post_replay("replayPlay", &[("playing", JsValue::FALSE), ("speed", JsValue::from_f64(self.replay_speed as f64))]);
+    }
+
+    fn replay_seek(&mut self, tick: u64) {
+        if !self.replay_loaded {
+            self.notice("Open a replay first.", "info");
+            return;
+        }
+        self.replay_playing = false;
+        self.post_replay("replaySeek", &[("tick", JsValue::from_f64(tick as f64))]);
+    }
+
+    fn replay_toggle(&mut self) {
+        if !self.replay_loaded {
+            self.notice("Open a replay first.", "info");
+            return;
+        }
+        let play = !self.replay_playing;
+        if play && self.replay_tick >= self.replay_max_tick {
+            self.replay_seek(0);
+        }
+        self.replay_playing = play;
+        self.post_replay(
+            "replayPlay",
+            &[
+                ("playing", JsValue::from_bool(play)),
+                ("speed", JsValue::from_f64(self.replay_speed as f64)),
+            ],
+        );
+        self.refresh_ui();
+    }
+
+    fn replay_set_speed(&mut self, speed: u64) {
+        self.replay_speed = speed.clamp(1, 8);
+        self.post_replay(
+            "replayPlay",
+            &[
+                ("playing", JsValue::from_bool(self.replay_playing)),
+                ("speed", JsValue::from_f64(self.replay_speed as f64)),
+            ],
+        );
+        self.refresh_ui();
+    }
+
+    fn replay_fit_camera(&self, view: &GameView, width: f64, height: f64) -> Camera {
+        let map_w = view.map_width as f64;
+        let map_h = view.map_height as f64;
+        let world_w = (map_w + map_h) * render::TILE_W / 2.0;
+        let world_h = (map_w + map_h) * render::TILE_H / 2.0;
+        let zoom = (width / world_w.max(1.0))
+            .min(height / world_h.max(1.0))
+            .clamp(0.2, 1.9)
+            * 0.94;
+        let center = render::tile_point(map_w / 2.0, map_h / 2.0);
+        Camera {
+            x: center.0,
+            y: center.1,
+            zoom,
+        }
+    }
+
+    fn update_replay_ui(&mut self) {
+        let Some(view) = &self.replay_view else {
+            if let Some(el) = self.document.get_element_by_id("replay-empty").and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+                el.set_hidden(false);
+            }
+            if let Some(el) = self.document.get_element_by_id("replay-hud").and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+                el.set_hidden(true);
+            }
+            return;
+        };
+        if let Some(el) = self.document.get_element_by_id("replay-empty").and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+            el.set_hidden(true);
+        }
+        if let Some(el) = self.document.get_element_by_id("replay-hud").and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+            el.set_hidden(false);
+        }
+        let title = if self.replay_name.is_empty() {
+            "Replay".to_string()
+        } else {
+            self.replay_name.clone()
+        };
+        set_text(&self.document, "replay-title", &title);
+        set_text(
+            &self.document,
+            "replay-subtitle",
+            &format!(
+                "{} · read-only · does not change the live command queue",
+                if self.replay_kind.is_empty() { "replay" } else { &self.replay_kind }
+            ),
+        );
+        set_text(&self.document, "replay-phase", &format!("phase · {}", view.phase));
+        set_text(
+            &self.document,
+            "replay-playback",
+            if self.replay_playing { "playing" } else { "paused" },
+        );
+        set_text(
+            &self.document,
+            "replay-clock",
+            &format_clock_ticks(self.replay_tick),
+        );
+        let checkpoints = if self.replay_checkpoints == 1 {
+            "checkpoint"
+        } else {
+            "checkpoints"
+        };
+        set_text(
+            &self.document,
+            "replay-info",
+            &format!(
+                "{} commands · {} {}",
+                self.replay_commands, self.replay_checkpoints, checkpoints
+            ),
+        );
+        set_text(&self.document, "replay-play", if self.replay_playing { "⏸ Pause" } else { "▶ Play" });
+        if let Some(slider) = self.replay_slider() {
+            let _ = slider.set_max(&self.replay_max_tick.to_string());
+            let _ = slider.set_value(&self.replay_tick.to_string());
+        }
+        set_text(&self.document, "replay-tick", &format!("tick {}", self.replay_tick));
+        set_text(&self.document, "replay-max-tick", &format!("tick {}", self.replay_max_tick));
+        if let Ok(buttons) = self.document.query_selector_all("[data-act='replay-speed']") {
+            for i in 0..buttons.length() {
+                if let Some(el) = buttons.get(i).and_then(|e| e.dyn_into::<Element>().ok()) {
+                    let on = el.get_attribute("data-speed").and_then(|s| s.parse::<u64>().ok()) == Some(self.replay_speed);
+                    let _ = el.set_class_name(if on { "on" } else { "" });
+                }
+            }
+        }
+        let stats = [
+            ("Commands", self.replay_commands.to_string()),
+            ("Tick span", format!("{} / {}", self.replay_tick, self.replay_max_tick)),
+            ("Last event view", view.tick.to_string()),
+            ("Phase", view.phase.clone()),
+            ("Checkpoints", self.replay_checkpoints.to_string()),
+            ("Kind", if self.replay_kind.is_empty() { "—".into() } else { self.replay_kind.clone() }),
+        ];
+        let mut html = String::new();
+        for (key, value) in stats {
+            html.push_str(&format!("<dt>{key}</dt><dd>{}</dd>", esc(&value)));
+        }
+        set_html(&self.document, "replay-stats", &html);
     }
 
     fn post_action(&self, method: &str, args: Array) {
@@ -763,6 +1167,14 @@ impl App {
         let key = event.key();
         let lower = key.to_ascii_lowercase();
         if matches!(lower.as_str(), "arrowleft" | "arrowright" | "arrowup" | "arrowdown") {
+            // A focused slider owns its arrow keys so the browser can step the timeline.
+            let on_range = event
+                .target()
+                .and_then(|t| t.dyn_into::<HtmlInputElement>().ok())
+                .is_some_and(|input| input.type_() == "range");
+            if on_range {
+                return;
+            }
             self.keys.insert(lower.clone());
             event.prevent_default();
             return;
@@ -782,7 +1194,11 @@ impl App {
                 true
             }
             " " => {
-                self.toggle_pause();
+                if self.tab == "replay" {
+                    self.replay_toggle();
+                } else {
+                    self.toggle_pause();
+                }
                 true
             }
             "F1" => {
@@ -793,24 +1209,52 @@ impl App {
                 self.set_tab("queue");
                 true
             }
+            "F3" => {
+                self.set_tab("replay");
+                true
+            }
+            "a" | "s" | "h" | "v" | "c" | "x" if self.tab == "replay" => {
+                // The replay is read-only; do not forward live-game shortcuts to the session.
+                true
+            }
             "Tab" => {
-                self.set_tab(if self.tab == "battle" { "queue" } else { "battle" });
+                self.set_tab(match self.tab.as_str() {
+                    "battle" => "queue",
+                    "queue" => "replay",
+                    _ => "battle",
+                });
                 true
             }
             "1" => {
-                self.set_speed(1);
+                if self.tab == "replay" {
+                    self.replay_set_speed(1);
+                } else {
+                    self.set_speed(1);
+                }
                 true
             }
             "2" => {
-                self.set_speed(2);
+                if self.tab == "replay" {
+                    self.replay_set_speed(2);
+                } else {
+                    self.set_speed(2);
+                }
                 true
             }
             "3" => {
-                self.set_speed(4);
+                if self.tab == "replay" {
+                    self.replay_set_speed(4);
+                } else {
+                    self.set_speed(4);
+                }
                 true
             }
             "4" => {
-                self.set_speed(8);
+                if self.tab == "replay" {
+                    self.replay_set_speed(8);
+                } else {
+                    self.set_speed(8);
+                }
                 true
             }
             "a" => {
@@ -905,6 +1349,21 @@ impl App {
                 } else {
                     self.notice("Every live-ops overlay is already active.", "info");
                 }
+            }
+            "replay-start" => self.replay_seek(0),
+            "replay-back" => self.replay_seek(self.replay_tick.saturating_sub(50)),
+            "replay-forward" => {
+                let target = self.replay_tick.saturating_add(50).min(self.replay_max_tick);
+                self.replay_seek(target);
+            }
+            "replay-end" => self.replay_seek(self.replay_max_tick),
+            "replay-play" => self.replay_toggle(),
+            "replay-speed" => {
+                let speed = element
+                    .get_attribute("data-speed")
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(1);
+                self.replay_set_speed(speed);
             }
             "new" => self.new_game(),
             "build" => {
@@ -1437,14 +1896,23 @@ impl App {
     }
 
     fn set_tab(&mut self, tab: &str) {
-        self.tab = if tab == "queue" { "queue" } else { "battle" }.to_string();
+        self.tab = match tab {
+            "queue" => "queue",
+            "replay" => "replay",
+            _ => "battle",
+        }
+        .to_string();
         let battle = self.document.get_element_by_id("tab-battle");
         let queue = self.document.get_element_by_id("tab-queue");
+        let replay = self.document.get_element_by_id("tab-replay");
         if let Some(b) = battle.and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
             b.set_hidden(self.tab != "battle");
         }
         if let Some(q) = queue.and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
             q.set_hidden(self.tab != "queue");
+        }
+        if let Some(r) = replay.and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+            r.set_hidden(self.tab != "replay");
         }
         if let Ok(buttons) = self.document.query_selector_all("[data-act='tab']") {
             for i in 0..buttons.length() {
@@ -1477,6 +1945,7 @@ impl App {
         if self.tab == "queue" {
             self.update_queue();
         }
+        self.update_replay_ui();
         self.update_mode_hint();
         self.update_gameover();
     }
@@ -2049,6 +2518,18 @@ fn get_strings(value: &JsValue, key: &str) -> Vec<String> {
     let Ok(array) = Reflect::get(value, &key.into()) else { return Vec::new() };
     let Ok(array) = array.dyn_into::<Array>() else { return Vec::new() };
     array.iter().filter_map(|v| v.as_string()).collect()
+}
+
+fn format_clock_ticks(ticks: u64) -> String {
+    let seconds = ticks / 10;
+    let h = seconds / 3600;
+    let m = (seconds % 3600) / 60;
+    let s = seconds % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
 }
 
 fn format_size(bytes: Option<usize>) -> String {

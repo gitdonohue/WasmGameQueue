@@ -8,7 +8,9 @@
 
 pub mod controller;
 pub mod models;
+pub mod replay;
 
 pub use controller::*;
 pub use models::*;
+pub use replay::*;
 pub use wasm_game_queue_runtime as runtime;

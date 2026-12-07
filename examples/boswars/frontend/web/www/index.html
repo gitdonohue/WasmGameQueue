@@ -66,6 +66,7 @@
   <nav class="tabs" role="tablist">
     <button role="tab" data-act="tab" data-tab="battle" aria-selected="true">Battle <kbd>F1</kbd></button>
     <button role="tab" data-act="tab" data-tab="queue" aria-selected="false">Queue &amp; validation <kbd>F2</kbd></button>
+    <button role="tab" data-act="tab" data-tab="replay" aria-selected="false">Replay <kbd>F3</kbd></button>
   </nav>
 
   <main id="tab-battle" class="battle">
@@ -142,9 +143,57 @@
     </section>
   </main>
 
+  <main id="tab-replay" class="replay" hidden>
+    <section class="panel replay-panel">
+      <div class="panel-head replay-head">
+        <div>
+          <div class="panel-title">REPLAY VIEWER</div>
+          <h2 id="replay-title">Open a .wgqi replay</h2>
+          <p class="hint" id="replay-subtitle">A portable archive or a compact server upload. Replays are read-only and do not touch the live command queue.</p>
+        </div>
+        <label class="button accent" title="Open a .wgqi archive or server upload">📂 Open replay<input id="replay-file" type="file" accept=".wgqi" hidden></label>
+      </div>
+      <div class="canvas-wrap replay-wrap">
+        <canvas id="replay-canvas" aria-label="Replay battlefield"></canvas>
+        <div id="replay-empty" class="replay-empty">
+          <div>
+            <b>No replay loaded</b>
+            <p>Open a portable archive or a compact server upload to inspect its timeline, units, buildings, fog and events.</p>
+          </div>
+        </div>
+        <div id="replay-hud" class="replay-hud" hidden>
+          <span id="replay-playback" class="replay-pill">paused</span>
+          <span id="replay-phase" class="replay-pill">—</span>
+          <span id="replay-clock" class="replay-pill">00:00</span>
+          <span id="replay-info" class="replay-pill">—</span>
+        </div>
+      </div>
+      <div class="replay-controls">
+        <div class="group">
+          <button data-act="replay-start" title="Go to the start">⏮</button>
+          <button data-act="replay-back" title="Back 50 ticks">⏪ −50</button>
+          <button id="replay-play" data-act="replay-play" class="accent" title="Play or pause the replay">▶ Play</button>
+          <button data-act="replay-forward" title="Forward 50 ticks">⏩ +50</button>
+          <button data-act="replay-end" title="Go to the end">⏭</button>
+        </div>
+        <div class="replay-timeline-wrap">
+          <input id="replay-timeline" type="range" min="0" max="0" step="1" value="0" aria-label="Replay timeline">
+          <div class="replay-timeline-labels"><span id="replay-tick">tick 0</span><span id="replay-max-tick">tick 0</span></div>
+        </div>
+        <div class="group speeds" role="group" aria-label="Replay speed">
+          <button data-act="replay-speed" data-speed="1" class="on">1×</button>
+          <button data-act="replay-speed" data-speed="2">2×</button>
+          <button data-act="replay-speed" data-speed="4">4×</button>
+          <button data-act="replay-speed" data-speed="8">8×</button>
+        </div>
+      </div>
+      <dl id="replay-stats" class="facts replay-stats"></dl>
+    </section>
+  </main>
+
   <footer>
-    <span><kbd>F1</kbd>/<kbd>F2</kbd> tabs</span>
-    <span><kbd>Space</kbd> pause · <kbd>1</kbd>–<kbd>4</kbd> speed</span>
+    <span><kbd>F1</kbd>/<kbd>F2</kbd>/<kbd>F3</kbd> tabs</span>
+    <span><kbd>Space</kbd> pause · <kbd>1</kbd>–<kbd>4</kbd> speed · replay <kbd>Space</kbd> play/pause</span>
     <span><kbd>A</kbd> attack-move · <kbd>S</kbd> stop · <kbd>H</kbd> harvest</span>
     <span><kbd>V</kbd> validate · <kbd>C</kbd> snapshot · <kbd>X</kbd> new battle</span>
     <span><kbd>Arrows</kbd> pan · wheel zoom · <kbd>Esc</kbd> cancel</span>

@@ -12,6 +12,13 @@ let speed = 1;
 let timer = null;
 let downloading = false;
 
+let replayPlaying = false;
+let replaySpeed = 1;
+let replayTick = 0;
+let replayMax = 0;
+let replayTimer = null;
+let replaySeekTarget = null;
+
 const parse = (json) => JSON.parse(json);
 
 function snapshot(state, gameBytes) {
@@ -72,6 +79,88 @@ function tick() {
   }
 }
 
+function postReplay(kind, extra = {}) {
+  if (!game || !game.replayState || JSON.parse(game.replayState()).loaded !== true) return;
+  self.postMessage({
+    type: 'replay',
+    kind,
+    ...extra,
+    summary: game.replayState(),
+    game: game.replayGame(),
+  });
+}
+
+// Long scrubs and fast playback are split into short slices so the worker keeps answering
+// messages (pause, seek, file loads) while it replays commands.
+const REPLAY_SLICE_TICKS = 100;
+
+function ensureReplayTimer() {
+  if (!replayTimer) replayTimer = setInterval(replayStep, 100);
+}
+
+function stopReplayTimer() {
+  if (replayTimer) {
+    clearInterval(replayTimer);
+    replayTimer = null;
+  }
+}
+
+function replaySeekTo(target) {
+  replaySeekTarget = Math.max(0, Math.min(replayMax, Number(target) || 0));
+  replayPlaying = false;
+  if (replaySeekTarget === replayTick) {
+    replaySeekTarget = null;
+    postReplay('seek');
+    return;
+  }
+  ensureReplayTimer();
+}
+
+function replayStep() {
+  if (!game) return;
+  try {
+    if (replaySeekTarget != null) {
+      const next = Math.min(replaySeekTarget, replayTick + REPLAY_SLICE_TICKS);
+      const summary = JSON.parse(game.seekReplay(BigInt(next)));
+      replayTick = summary.tick;
+      replayMax = summary.maxTick;
+      if (replayTick >= replaySeekTarget) {
+        replaySeekTarget = null;
+        postReplay('seek');
+      } else {
+        postReplay('progress');
+      }
+      if (!replayPlaying && replaySeekTarget == null) stopReplayTimer();
+      return;
+    }
+    if (!replayPlaying) {
+      stopReplayTimer();
+      return;
+    }
+    const next = Math.min(replayMax, replayTick + replaySpeed);
+    if (next <= replayTick) {
+      replayPlaying = false;
+      postReplay('paused');
+      stopReplayTimer();
+      return;
+    }
+    const summary = JSON.parse(game.seekReplay(BigInt(next)));
+    replayTick = summary.tick;
+    replayMax = summary.maxTick;
+    postReplay('tick');
+    if (replayTick >= replayMax) {
+      replayPlaying = false;
+      postReplay('paused');
+      stopReplayTimer();
+    }
+  } catch (e) {
+    replayPlaying = false;
+    replaySeekTarget = null;
+    stopReplayTimer();
+    self.postMessage({ type: 'replayError', message: String(e?.message ?? e) });
+  }
+}
+
 const actions = {
   newSession: (seed) => { game.newSession(BigInt(seed)); return '{"ok":true,"message":"New battle started."}'; },
   loadArchive: (bytes) => { game.loadArchive(bytes); return '{"ok":true,"message":"Archive replayed."}'; },
@@ -108,6 +197,45 @@ self.onmessage = async ({ data }) => {
         return;
       case 'exportUpload':
         self.postMessage({ type: 'upload', bytes: game.exportUpload() });
+        return;
+      case 'replayLoad': {
+        const summary = JSON.parse(game.loadReplay(data.bytes));
+        replayTick = summary.tick;
+        replayMax = summary.maxTick;
+        replayPlaying = false;
+        replaySeekTarget = null;
+        replaySpeed = 1;
+        stopReplayTimer();
+        postReplay('loaded');
+        return;
+      }
+      case 'replaySeek': {
+        replaySeekTo(data.tick ?? 0);
+        return;
+      }
+      case 'replayPlay': {
+        const playing = Boolean(data.playing);
+        replaySpeed = Math.max(1, Math.min(8, Number(data.speed) || 1));
+        if (!playing) {
+          replayPlaying = false;
+          if (replaySeekTarget == null) stopReplayTimer();
+          return;
+        }
+        replaySeekTarget = null;
+        if (replayTick >= replayMax) {
+          const summary = JSON.parse(game.seekReplay(0n));
+          replayTick = summary.tick;
+          replayMax = summary.maxTick;
+          postReplay('seek');
+        }
+        replayPlaying = true;
+        ensureReplayTimer();
+        return;
+      }
+      case 'replayClose':
+        replayPlaying = false;
+        replaySeekTarget = null;
+        stopReplayTimer();
         return;
       case 'action': {
         const fn = actions[data.method];

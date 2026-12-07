@@ -31,7 +31,7 @@ examples/boswars/
   artifacts/                   Checked-in logic component, data packs and catalog.json
   frontend/web/                Rust front-end workspace
     crates/model/              generated Rust host codecs
-    crates/client/             session controller over runtimes/rust (native tests)
+    crates/client/             session controller + checkpointed replay timeline over runtimes/rust
     crates/session/            wasm-bindgen API for the Web Worker
     crates/ui/                 isometric canvas UI, HUD, input, persistence (Rust)
     www/                       HTML shell, CSS and the worker bootstrap
@@ -67,7 +67,7 @@ cd ../frontend/web
 node tests/crosscheck.mjs ../../tools/soak-out   # compare browser vs native hashes
 ```
 
-The native client tests run the same component on Wasmtime (including server replay validation). The Node smoke test runs the browser-runtime build of the session controller, plays a short game, applies a live-ops overlay, validates the queue and replays both the portable archive and the compact upload. The tool tests spawn the validator as a separate process.
+The native client tests run the same component on Wasmtime (including server replay validation and both directions of replay seeking). The Node smoke test runs the browser-runtime build of the session controller, plays a short game, applies a live-ops overlay, validates the queue, replays both the portable archive and the compact upload, and seeks the replay timeline forward and backward. The tool tests spawn the validator as a separate process.
 
 ## How to play
 
@@ -87,7 +87,8 @@ You command the blue force in the lower-left; the red force holds the upper-righ
 | `1`–`4` | Simulation speed 1× / 2× / 4× / 8× |
 | Arrow keys, wheel, middle-drag | Pan and zoom |
 | `V` / `C` / `X` | Validate, snapshot, new battle |
-| `F1` / `F2` | Battle / Queue & validation |
+| `F1` / `F2` / `F3` | Battle / Queue & validation / Replay |
+| In Replay: **Open replay**, timeline, `Space` | Load a `.wgqi` archive or upload, scrub, play/pause |
 
 Gold is mined by workers and delivered to the HQ or a Supply Depot. Oil requires an **Oil Derrick** built on an oil field; it pumps automatically. Build a Barracks for infantry and a Factory for tanks (tanks cost oil). The enemy sends increasing waves, and the game ends when either HQ falls. Turrets defend automatically.
 
@@ -103,6 +104,7 @@ The front-end never executes game rules. Every order is a typed domain command a
 - **Two export formats** — *Archive* downloads a portable `.wgqi` containing commands plus bundled logic and static data for save/load and cross-runtime replay. *Server upload* downloads a compact `.wgqi` containing command envelopes only. The archive and upload are separate downloads; the UI reports the size of each.
 - **IndexedDB autosave** — long sessions create thousands of queue frames, so browser autosave uses an IndexedDB `sessions/autosave` record rather than the small synchronous localStorage quota. File export/import remains the portable path.
 - **Local server-style validation** — *Validate locally* replays only the compact command envelopes on a fresh sequencer with this browser's trusted catalog and compares the final state and transcript hashes bit-for-bit. It is a local replay, not a call to the recording client's sequencer.
+- **Replay viewer** — the *Replay* tab opens either a portable archive or a compact upload and plays it back read-only. The timeline keeps one sequencer alive for forward seeking and captures a snapshot checkpoint every 500 ticks, so scrubbing backwards resumes from the nearest checkpoint instead of replaying from tick zero. Long scrubs are sliced in the worker, and replay commands never enter the live session's queue.
 - **Headless validator** — `boswars-tools validate` performs the same check in a separate native process: it rejects bundled artifacts, verifies every referenced logic/static-data digest against the catalog, and exits non-zero on state or transcript divergence.
 - **Browser runtime note** — the session runs in a Web Worker because the browser sandbox compiles the component synchronously; the Rust UI on the main thread only decodes the view and draws it.
 
@@ -165,8 +167,8 @@ The idle run is the horizon test: 6,000 recorded `AdvanceClock` commands with ze
 
 ## Front-end notes
 
-- `crates/ui` is the whole UI: a `web-sys` canvas renderer with isometric terrain, procedurally drawn units/buildings, health bars, selection rings, order effects, fog, a minimap, a command panel, a build palette, production queues, a battle log and a queue/validation page. There is no JavaScript UI logic.
-- `www/worker.js` is only a small transport: it downloads the catalog, instantiates `crates/session`, runs the 100 ms clock and forwards JSON/typed-array messages. `www/main.js` just instantiates the UI wasm.
+- `crates/ui` is the whole UI: a `web-sys` canvas renderer with isometric terrain, procedurally drawn units/buildings, health bars, selection rings, order effects, fog, a minimap, a command panel, a build palette, production queues, a battle log, a queue/validation page and a replay viewer. There is no JavaScript UI logic.
+- `www/worker.js` is only a small transport: it downloads the catalog, instantiates `crates/session`, runs the 100 ms clock and forwards JSON/typed-array messages. `www/main.js` just instantiates the UI wasm. The replay timeline itself lives in Rust (`crates/client/src/replay.rs`); the worker only slices long seeks.
 - The UI decodes `GameView` with the generated Rust codec and interpolates unit positions between the 10 Hz simulation updates.
 - IndexedDB autosave was verified with the 4,073,899-byte 2-hour archive: importing it produced a 4,076,559-byte `sessions/autosave` record and a reload resumed the replayed queue.
 

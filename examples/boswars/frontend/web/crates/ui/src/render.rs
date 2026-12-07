@@ -1087,14 +1087,77 @@ pub fn render_minimap(
         ctx.set_fill_style_str(if u.owner == ENEMY { "#ff9a88" } else { "#b9e1ff" });
         ctx.fill_rect(u.x * sx - 1.0, u.y * sy - 1.0, 2.2, 2.2);
     }
-    // Camera viewport.
-    let tl = tile_from_screen(camera, stage_width, stage_height, (0.0, 0.0));
-    let br = tile_from_screen(camera, stage_width, stage_height, (stage_width, stage_height));
-    let x0 = tl.0.min(br.0).max(0.0) * sx;
-    let y0 = tl.1.min(br.1).max(0.0) * sy;
-    let x1 = tl.0.max(br.0).min(view.map_width as f64) * sx;
-    let y1 = tl.1.max(br.1).min(view.map_height as f64) * sy;
-    ctx.set_stroke_style_str("rgba(244, 216, 121, 0.8)");
-    ctx.set_line_width(1.0);
-    ctx.stroke_rect(x0, y0, (x1 - x0).max(2.0), (y1 - y0).max(2.0));
+    // Camera viewport. The isometric camera maps the screen rectangle to a diamond in map space,
+    // so outline the actual four-corner polygon instead of an axis-aligned bounding rectangle.
+    let corners = [
+        tile_from_screen(camera, stage_width, stage_height, (0.0, 0.0)),
+        tile_from_screen(camera, stage_width, stage_height, (stage_width, 0.0)),
+        tile_from_screen(camera, stage_width, stage_height, (stage_width, stage_height)),
+        tile_from_screen(camera, stage_width, stage_height, (0.0, stage_height)),
+    ];
+    let mut viewport: Vec<(f64, f64)> = corners
+        .iter()
+        .map(|(x, y)| (x * sx, y * sy))
+        .collect();
+    viewport = clip_polygon(&viewport, |p| p.0 >= 0.0, |a, b| vertical_crossing(a, b, 0.0));
+    viewport = clip_polygon(&viewport, |p| p.0 <= w, |a, b| vertical_crossing(a, b, w));
+    viewport = clip_polygon(&viewport, |p| p.1 >= 0.0, |a, b| horizontal_crossing(a, b, 0.0));
+    viewport = clip_polygon(&viewport, |p| p.1 <= h, |a, b| horizontal_crossing(a, b, h));
+    if viewport.len() >= 3 {
+        ctx.set_stroke_style_str("rgba(244, 216, 121, 0.8)");
+        ctx.set_fill_style_str("rgba(244, 216, 121, 0.07)");
+        ctx.set_line_width(1.0);
+        ctx.begin_path();
+        ctx.move_to(viewport[0].0, viewport[0].1);
+        for (x, y) in &viewport[1..] {
+            ctx.line_to(*x, *y);
+        }
+        ctx.close_path();
+        ctx.fill();
+        ctx.stroke();
+    }
+}
+
+fn clip_polygon<F, I>(points: &[(f64, f64)], inside: F, intersect: I) -> Vec<(f64, f64)>
+where
+    F: Fn((f64, f64)) -> bool,
+    I: Fn((f64, f64), (f64, f64)) -> (f64, f64),
+{
+    if points.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(points.len() + 1);
+    for i in 0..points.len() {
+        let current = points[i];
+        let previous = points[(i + points.len() - 1) % points.len()];
+        let current_in = inside(current);
+        let previous_in = inside(previous);
+        if current_in {
+            if !previous_in {
+                out.push(intersect(previous, current));
+            }
+            out.push(current);
+        } else if previous_in {
+            out.push(intersect(previous, current));
+        }
+    }
+    out
+}
+
+fn vertical_crossing(a: (f64, f64), b: (f64, f64), x: f64) -> (f64, f64) {
+    let t = if (b.0 - a.0).abs() < f64::EPSILON {
+        0.0
+    } else {
+        (x - a.0) / (b.0 - a.0)
+    };
+    (x, a.1 + (b.1 - a.1) * t)
+}
+
+fn horizontal_crossing(a: (f64, f64), b: (f64, f64), y: f64) -> (f64, f64) {
+    let t = if (b.1 - a.1).abs() < f64::EPSILON {
+        0.0
+    } else {
+        (y - a.1) / (b.1 - a.1)
+    };
+    (a.0 + (b.0 - a.0) * t, y)
 }

@@ -31,6 +31,7 @@ const ok = (json) => {
 };
 const state = (g) => JSON.parse(g.state());
 const view = (g) => decodeGameView(g.game());
+const replayView = (g) => decodeGameView(g.replayGame());
 
 const game = new BosWarsWeb(files);
 game.newSession(4242n);
@@ -83,6 +84,35 @@ uploadReplay.loadUpload(upload);
 assert.equal(JSON.parse(uploadReplay.state()).stateDigest, state(game).stateDigest);
 assert.equal(JSON.parse(uploadReplay.state()).transcript, state(game).transcript);
 assert.equal(ok(uploadReplay.validate()).ok, true);
+
+// The replay viewer loads either format as a read-only timeline and can seek both ways.
+const replayViewer = new BosWarsWeb(files);
+const replaySummary = JSON.parse(replayViewer.loadReplay(upload));
+assert.equal(replaySummary.loaded, true);
+assert.equal(replaySummary.maxTick, 1000);
+assert.equal(replaySummary.tick, 0);
+assert.ok(replaySummary.commands > 0);
+assert.equal(JSON.parse(replayViewer.replayState()).loaded, true);
+const atStart = replayView(replayViewer);
+assert.equal(atStart.tick, 0);
+assert.equal(atStart.mapWidth, 40);
+
+const atEnd = JSON.parse(replayViewer.seekReplay(1000n));
+assert.equal(atEnd.tick, 1000);
+assert.deepEqual(replayView(replayViewer), view(game));
+const mid = JSON.parse(replayViewer.seekReplay(500n));
+assert.equal(mid.tick, 500);
+const midView = replayView(replayViewer);
+replayViewer.seekReplay(1000n);
+assert.deepEqual(replayView(replayViewer), view(game));
+replayViewer.seekReplay(500n);
+assert.deepEqual(replayView(replayViewer), midView);
+assert.ok(JSON.parse(replayViewer.replayState()).checkpoints >= 2);
+const archiveViewer = new BosWarsWeb(files);
+const archiveSummary = JSON.parse(archiveViewer.loadReplay(archive));
+assert.equal(archiveSummary.loaded, true);
+archiveViewer.seekReplay(1000n);
+assert.deepEqual(replayView(archiveViewer), view(game));
 
 // A second session proves unit moves and oil derricks on the browser runtime.
 const oilGame = new BosWarsWeb(files);
