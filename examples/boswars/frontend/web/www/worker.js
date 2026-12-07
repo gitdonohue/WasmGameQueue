@@ -18,6 +18,7 @@ let replayTick = 0;
 let replayMax = 0;
 let replayTimer = null;
 let replaySeekTarget = null;
+let replayLoading = false;
 
 const parse = (json) => JSON.parse(json);
 
@@ -103,6 +104,21 @@ function stopReplayTimer() {
     clearInterval(replayTimer);
     replayTimer = null;
   }
+}
+
+function resetReplayPlayback() {
+  replayPlaying = false;
+  replaySeekTarget = null;
+  replaySpeed = 1;
+  stopReplayTimer();
+}
+
+function loadReplayBytes(bytes) {
+  resetReplayPlayback();
+  const summary = JSON.parse(game.loadReplay(bytes));
+  replayTick = summary.tick;
+  replayMax = summary.maxTick;
+  return summary;
 }
 
 function replaySeekTo(target) {
@@ -199,21 +215,40 @@ self.onmessage = async ({ data }) => {
         self.postMessage({ type: 'upload', bytes: game.exportUpload() });
         return;
       case 'replayLoad': {
-        const summary = JSON.parse(game.loadReplay(data.bytes));
-        replayTick = summary.tick;
-        replayMax = summary.maxTick;
-        replayPlaying = false;
-        replaySeekTarget = null;
-        replaySpeed = 1;
-        stopReplayTimer();
+        loadReplayBytes(data.bytes);
         postReplay('loaded');
         return;
       }
+      case 'replaySession': {
+        // Replay the commands already recorded by the live session, without a file exchange.
+        loadReplayBytes(game.exportUpload());
+        postReplay('loaded');
+        return;
+      }
+      case 'replayDemo': {
+        replayLoading = true;
+        try {
+          resetReplayPlayback();
+          const response = await fetch(new URL('replays/demo.wgqi', self.location.href), {
+            cache: 'no-cache',
+          });
+          if (!response.ok) {
+            throw new Error(`Could not download the demo replay (${response.status})`);
+          }
+          loadReplayBytes(new Uint8Array(await response.arrayBuffer()));
+          postReplay('loaded');
+        } finally {
+          replayLoading = false;
+        }
+        return;
+      }
       case 'replaySeek': {
+        if (replayLoading) return;
         replaySeekTo(data.tick ?? 0);
         return;
       }
       case 'replayPlay': {
+        if (replayLoading) return;
         const playing = Boolean(data.playing);
         replaySpeed = Math.max(1, Math.min(8, Number(data.speed) || 1));
         if (!playing) {

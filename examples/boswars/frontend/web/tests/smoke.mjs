@@ -114,6 +114,18 @@ assert.equal(archiveSummary.loaded, true);
 archiveViewer.seekReplay(1000n);
 assert.deepEqual(replayView(archiveViewer), view(game));
 
+// The site ships a portable demo replay for visitors who have not played yet.
+const demoBytes = readFileSync(fileURLToPath(new URL('replays/demo.wgqi', dist)));
+const demoViewer = new BosWarsWeb(files);
+const demoSummary = JSON.parse(demoViewer.loadReplay(new Uint8Array(demoBytes)));
+assert.equal(demoSummary.loaded, true);
+assert.equal(demoSummary.archive, true);
+assert.ok(demoSummary.maxTick > 0);
+demoViewer.seekReplay(BigInt(demoSummary.maxTick));
+const demoFinal = replayView(demoViewer);
+assert.equal(demoFinal.mapWidth, 40);
+assert.equal(JSON.parse(demoViewer.replayState()).tick, demoSummary.maxTick);
+
 // A second session proves unit moves and oil derricks on the browser runtime.
 const oilGame = new BosWarsWeb(files);
 oilGame.newSession(777n);

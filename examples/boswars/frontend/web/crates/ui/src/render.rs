@@ -1091,6 +1091,53 @@ fn draw_hover(ctx: &CanvasRenderingContext2d, input: &RenderInput) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct MinimapMap {
+    map_h: f64,
+    scale: f64,
+    offset_x: f64,
+    offset_y: f64,
+}
+
+impl MinimapMap {
+    fn new(view: &GameView, width: f64, height: f64) -> Self {
+        let map_w = view.map_width.max(1) as f64;
+        let map_h = view.map_height.max(1) as f64;
+        let scale = (width / map_h).min(height / map_w);
+        Self {
+            map_h,
+            scale,
+            offset_x: (width - map_h * scale) / 2.0,
+            offset_y: (height - map_w * scale) / 2.0,
+        }
+    }
+
+    /// Sector-map point for a tile coordinate (rotated 90 degrees clockwise).
+    fn point(&self, x: f64, y: f64) -> (f64, f64) {
+        (
+            self.offset_x + (self.map_h - y) * self.scale,
+            self.offset_y + x * self.scale,
+        )
+    }
+
+    /// Tile coordinate under a sector-map point.
+    fn tile(&self, px: f64, py: f64) -> (f64, f64) {
+        (
+            (py - self.offset_y) / self.scale,
+            self.map_h - (px - self.offset_x) / self.scale,
+        )
+    }
+}
+
+pub fn minimap_tile_at(
+    view: &GameView,
+    canvas_width: f64,
+    canvas_height: f64,
+    point: (f64, f64),
+) -> (f64, f64) {
+    MinimapMap::new(view, canvas_width, canvas_height).tile(point.0, point.1)
+}
+
 pub fn render_minimap(
     canvas: &HtmlCanvasElement,
     view: &GameView,
@@ -1106,8 +1153,8 @@ pub fn render_minimap(
     let Some(ctx) = ctx else { return };
     let w = canvas.width() as f64;
     let h = canvas.height() as f64;
-    let sx = w / view.map_width.max(1) as f64;
-    let sy = h / view.map_height.max(1) as f64;
+    let minimap = MinimapMap::new(view, w, h);
+    let map_point = |x: f64, y: f64| minimap.point(x, y);
     ctx.set_fill_style_str("#0c0f09");
     ctx.fill_rect(0.0, 0.0, w, h);
     for y in 0..view.map_height {
@@ -1123,26 +1170,30 @@ pub fn render_minimap(
                 4 => "#55584f",
                 _ => if tile.visible { "#3f5830" } else { "#2b3a23" },
             };
+            let (tx, ty) = map_point(x as f64, (y + 1) as f64);
             ctx.set_fill_style_str(color);
-            ctx.fill_rect(x as f64 * sx, y as f64 * sy, sx + 0.4, sy + 0.4);
+            ctx.fill_rect(tx, ty, minimap.scale + 0.4, minimap.scale + 0.4);
         }
     }
     for r in &view.resources {
         ctx.set_fill_style_str(if r.kind == "gold" { "#e8bf4c" } else { "#73b7a1" });
-        ctx.fill_rect(r.x as f64 * sx - 1.0, r.y as f64 * sy - 1.0, 3.0, 3.0);
+        let (px, py) = map_point(r.x as f64 + 0.5, r.y as f64 + 0.5);
+        ctx.fill_rect(px - 1.5, py - 1.5, 3.0, 3.0);
     }
     for b in &view.buildings {
         ctx.set_fill_style_str(if b.owner == ENEMY { "#d9614d" } else { "#5c9fd6" });
+        let (bx, by) = map_point(b.x as f64, (b.y + b.height) as f64);
         ctx.fill_rect(
-            b.x as f64 * sx,
-            b.y as f64 * sy,
-            (b.width as f64 * sx).max(2.0),
-            (b.height as f64 * sy).max(2.0),
+            bx,
+            by,
+            (b.height as f64 * minimap.scale).max(2.0),
+            (b.width as f64 * minimap.scale).max(2.0),
         );
     }
     for u in &view.units {
         ctx.set_fill_style_str(if u.owner == ENEMY { "#ff9a88" } else { "#b9e1ff" });
-        ctx.fill_rect(u.x * sx - 1.0, u.y * sy - 1.0, 2.2, 2.2);
+        let (px, py) = map_point(u.x, u.y);
+        ctx.fill_rect(px - 1.1, py - 1.1, 2.2, 2.2);
     }
     // Camera viewport. The isometric camera maps the screen rectangle to a diamond in map space,
     // so outline the actual four-corner polygon instead of an axis-aligned bounding rectangle.
@@ -1154,7 +1205,7 @@ pub fn render_minimap(
     ];
     let mut viewport: Vec<(f64, f64)> = corners
         .iter()
-        .map(|(x, y)| (x * sx, y * sy))
+        .map(|(x, y)| map_point(*x, *y))
         .collect();
     viewport = clip_polygon(&viewport, |p| p.0 >= 0.0, |a, b| vertical_crossing(a, b, 0.0));
     viewport = clip_polygon(&viewport, |p| p.0 <= w, |a, b| vertical_crossing(a, b, w));

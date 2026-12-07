@@ -89,6 +89,7 @@ struct App {
     replay_commands: u64,
     replay_checkpoints: u64,
     replay_kind: String,
+    replay_source: String,
     replay_name: String,
     replay_loaded: bool,
     replay_playing: bool,
@@ -180,6 +181,7 @@ impl App {
             replay_commands: 0,
             replay_checkpoints: 0,
             replay_kind: String::new(),
+            replay_source: String::new(),
             replay_name: String::new(),
             replay_loaded: false,
             replay_playing: false,
@@ -795,6 +797,11 @@ impl App {
             } else if self.replay_loaded {
                 self.replay_kind = "compact server upload".to_string();
             }
+            self.replay_kind = match self.replay_source.as_str() {
+                "session" => "current session · commands only".to_string(),
+                "demo" => "bundled demo · portable archive".to_string(),
+                _ => self.replay_kind.clone(),
+            };
         }
         if let Some(bytes) = get_bytes(data, "game") {
             match GameView::from_bytes(&bytes) {
@@ -845,6 +852,34 @@ impl App {
         self.refresh_ui();
     }
 
+    fn watch_session_replay(&mut self) {
+        if self.state.is_none() {
+            self.notice("The session is still starting…", "info");
+            return;
+        }
+        self.replay_name = "This session".to_string();
+        self.replay_source = "session".to_string();
+        self.replay_playing = false;
+        self.set_running(false);
+        self.set_tab("replay");
+        self.notice("Preparing this session's replay…", "info");
+        self.post_replay("replaySession", &[]);
+    }
+
+    fn watch_demo_replay(&mut self) {
+        if self.state.is_none() {
+            self.notice("The session is still starting…", "info");
+            return;
+        }
+        self.replay_name = "Demo replay".to_string();
+        self.replay_source = "demo".to_string();
+        self.replay_playing = false;
+        self.set_running(false);
+        self.set_tab("replay");
+        self.notice("Loading the demo replay…", "info");
+        self.post_replay("replayDemo", &[]);
+    }
+
     fn on_replay_import(&mut self) {
         let Some(input) = self
             .document
@@ -856,6 +891,7 @@ impl App {
         let Some(files) = input.files() else { return };
         let Some(file) = files.get(0) else { return };
         self.replay_name = file.name();
+        self.replay_source = "file".to_string();
         input.set_value("");
         self.notice("Preparing the replay timeline…", "info");
         self.set_running(false);
@@ -1167,10 +1203,21 @@ impl App {
     fn on_minimap(&mut self, event: &MouseEvent) {
         let Some(view) = self.view.clone() else { return };
         let rect = self.minimap.get_bounding_client_rect();
-        let x = (event.client_x() as f64 - rect.left()) / rect.width().max(1.0);
-        let y = (event.client_y() as f64 - rect.top()) / rect.height().max(1.0);
-        let tx = (x * view.map_width as f64).clamp(0.0, view.map_width as f64 - 0.5);
-        let ty = (y * view.map_height as f64).clamp(0.0, view.map_height as f64 - 0.5);
+        let px = (event.client_x() as f64 - rect.left()) / rect.width().max(1.0)
+            * self.minimap.width() as f64;
+        let py = (event.client_y() as f64 - rect.top()) / rect.height().max(1.0)
+            * self.minimap.height() as f64;
+        let (tx, ty) = render::minimap_tile_at(
+            &view,
+            self.minimap.width() as f64,
+            self.minimap.height() as f64,
+            (px, py),
+        );
+        if tx < 0.0 || ty < 0.0 || tx >= view.map_width as f64 || ty >= view.map_height as f64 {
+            return;
+        }
+        let tx = tx.clamp(0.0, view.map_width as f64 - 0.5);
+        let ty = ty.clamp(0.0, view.map_height as f64 - 0.5);
         render::center_camera_on_tile(&mut self.camera, tx, ty);
         self.clamp_camera();
         self.refresh_ui();
@@ -1344,6 +1391,8 @@ impl App {
             "export-upload" => {
                 self.post_simple("exportUpload");
             }
+            "watch-replay" => self.watch_session_replay(),
+            "demo-replay" => self.watch_demo_replay(),
             "import" => {
                 if let Some(input) = self
                     .document

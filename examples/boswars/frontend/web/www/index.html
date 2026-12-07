@@ -55,6 +55,7 @@
       <button data-act="snapshot" title="Write a deterministic checkpoint snapshot [C]">📸 Snapshot</button>
       <button data-act="export" title="Download the portable .wgqi archive with bundled artifacts">💾 Archive</button>
       <button data-act="export-upload" title="Download the compact server upload: command envelopes only, no bundled artifacts">📡 Server upload</button>
+      <button data-act="watch-replay" title="Open the session you are playing in the replay viewer, no download needed">🎬 Watch replay</button>
       <label class="button" title="Replay a .wgqi archive">📂 Import<input id="import" type="file" accept=".wgqi" hidden></label>
       <button data-act="overlay" title="Apply the next live-ops static data overlay">⚡ Live-Ops</button>
       <button data-act="new" class="danger" title="Start a new battle [X]">New battle</button>
@@ -78,7 +79,10 @@
           <div class="gameover-card">
             <h2 id="gameover-title">Victory</h2>
             <p id="gameover-text"></p>
-            <button data-act="new" class="accent">Start a new battle</button>
+            <div class="group gameover-actions">
+              <button data-act="watch-replay" class="accent">🎬 Watch replay</button>
+              <button data-act="new">Start a new battle</button>
+            </div>
           </div>
         </div>
         <div class="zoom-help">Wheel zoom · middle-drag pan · right-click orders</div>
@@ -151,14 +155,22 @@
           <h2 id="replay-title">Open a .wgqi replay</h2>
           <p class="hint" id="replay-subtitle">A portable archive or a compact server upload. Replays are read-only and do not touch the live command queue.</p>
         </div>
-        <label class="button accent" title="Open a .wgqi archive or server upload">📂 Open replay<input id="replay-file" type="file" accept=".wgqi" hidden></label>
+        <div class="group replay-head-actions">
+          <button data-act="watch-replay" class="accent" title="Open the session you are playing in the replay viewer, no download needed">🎬 This session</button>
+          <button data-act="demo-replay" title="Play the replay bundled with this site">🎞 Demo replay</button>
+          <label class="button" title="Open a .wgqi archive or server upload">📂 Open replay<input id="replay-file" type="file" accept=".wgqi" hidden></label>
+        </div>
       </div>
       <div class="canvas-wrap replay-wrap">
         <canvas id="replay-canvas" aria-label="Replay battlefield"></canvas>
         <div id="replay-empty" class="replay-empty">
           <div>
             <b>No replay loaded</b>
-            <p>Open a portable archive or a compact server upload to inspect its timeline, units, buildings, fog and events.</p>
+            <p>Watch the session you are playing, try the bundled demo, or open a portable archive or compact server upload to inspect its timeline, units, buildings, fog and events.</p>
+            <div class="group replay-empty-actions">
+              <button data-act="watch-replay" class="accent">🎬 Watch this session</button>
+              <button data-act="demo-replay">🎞 Demo replay</button>
+            </div>
           </div>
         </div>
         <div id="replay-hud" class="replay-hud" hidden>
